@@ -1,0 +1,374 @@
+import ctypes
+import ctypes.wintypes as wt
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+user32 = ctypes.windll.user32
+try:
+    dwmapi = ctypes.windll.dwmapi
+except Exception:
+    dwmapi = None
+
+# Explicit 64-bit safe Win32 signatures (prevents HWND truncation on x64 Windows!)
+user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowW.restype = wt.HWND
+
+user32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowExW.restype = wt.HWND
+
+user32.SendMessageTimeoutW.argtypes = [
+    wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_ulonglong)
+]
+user32.SendMessageTimeoutW.restype = wt.LPARAM
+
+user32.SetParent.argtypes = [wt.HWND, wt.HWND]
+user32.SetParent.restype = wt.HWND
+
+user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = ctypes.c_long
+
+user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_long]
+user32.SetWindowLongW.restype = ctypes.c_long
+
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.SetWindowPos.restype = wt.BOOL
+
+user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wt.BOOL
+
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.PostMessageW.restype = wt.BOOL
+
+user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+
+user32.IsWindowVisible.argtypes = [wt.HWND]
+user32.IsWindowVisible.restype = wt.BOOL
+
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.GetSystemMetrics.restype = ctypes.c_int
+
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wt.HWND
+
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.GetWindowRect.restype = wt.BOOL
+
+user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+
+user32.IsIconic.argtypes = [wt.HWND]
+user32.IsIconic.restype = wt.BOOL
+
+user32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
+user32.MonitorFromWindow.restype = wt.HMONITOR
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("rcMonitor", wt.RECT),
+        ("rcWork", wt.RECT),
+        ("dwFlags", wt.DWORD),
+    ]
+
+
+user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.restype = wt.BOOL
+
+user32.EnumWindows.argtypes = [ctypes.c_void_p, wt.LPARAM]
+user32.EnumWindows.restype = wt.BOOL
+
+user32.SetProcessDpiAwarenessContext.argtypes = [wt.HANDLE]
+user32.SetProcessDpiAwarenessContext.restype = wt.BOOL
+
+user32.SetProcessDPIAware.argtypes = []
+user32.SetProcessDPIAware.restype = wt.BOOL
+
+user32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, wt.LPVOID, wt.UINT]
+user32.SystemParametersInfoW.restype = wt.BOOL
+
+if dwmapi is not None:
+    dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+MONITOR_DEFAULTTONEAREST = 2
+DWMWA_CLOAKED = 14
+_IGNORED_SHELL_CLASSES = {
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "Windows.UI.Core.CoreWindow",
+    "XamlExplorerHostWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "LockScreenController",
+}
+
+GWL_STYLE = -16
+GWL_EXSTYLE = -20
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
+WS_MINIMIZE = 0x20000000
+WS_MAXIMIZEBOX = 0x00010000
+WS_SYSMENU = 0x00080000
+WS_POPUP = 0x80000000
+WS_CHILD = 0x40000000
+WS_VISIBLE = 0x10000000
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+WS_EX_NOACTIVATE = 0x08000000
+SWP_FRAMECHANGED = 0x0020
+SWP_SHOWWINDOW = 0x0040
+SWP_NOACTIVATE = 0x0010
+SW_SHOW = 5
+WM_CLOSE = 0x0010
+
+if getattr(sys, "frozen", False):
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SpotifyWallpaperSync"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+else:
+    DATA_DIR = Path(__file__).resolve().parent
+LOG_PATH = DATA_DIR / "wallpaper_debug.log"
+
+
+def _log(msg: str):
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
+
+
+def _enable_dpi_awareness():
+    try:
+        # Per-Monitor DPI Aware V2 (-4)
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+_enable_dpi_awareness()
+
+
+def _find_desktop_layer() -> tuple[int, int]:
+    """
+    Universal Windows 10 + Windows 11 (23H2 / 24H2+) desktop wallpaper layer resolver.
+    Returns (parent_hwnd, insert_after_hwnd).
+    """
+    progman = user32.FindWindowW("Progman", "Program Manager")
+    if not progman:
+        progman = user32.FindWindowW("Progman", None)
+    if not progman:
+        return 0, 0
+
+    res = ctypes.c_ulonglong(0)
+    # 0x052C spawns the WorkerW layer behind SHELLDLL_DefView
+    user32.SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, 0x0, 1000, ctypes.byref(res))
+    user32.SendMessageTimeoutW(progman, 0x052C, 0x0, 0x0, 0x0, 1000, ctypes.byref(res))
+    time.sleep(0.15)
+
+    # Windows 11 24H2+ layout: SHELLDLL_DefView & WorkerW live directly inside Progman
+    shell_in_prog = user32.FindWindowExW(progman, 0, "SHELLDLL_DefView", None)
+    workerw_in_prog = user32.FindWindowExW(progman, 0, "WorkerW", None)
+    if shell_in_prog and workerw_in_prog:
+        _log(f"Win11 24H2+ layout detected: progman={hex(progman)} shell={hex(shell_in_prog)} child_workerw={hex(workerw_in_prog)}")
+        return workerw_in_prog, 0
+    if shell_in_prog:
+        _log(f"Progman+Shell layout: progman={hex(progman)} shell={hex(shell_in_prog)}")
+        return progman, shell_in_prog
+
+    # Classic Windows 10 / Win11 23H2 layout: top-level WorkerW sibling behind SHELLDLL_DefView
+    workerw = [0]
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def enum_cb(top_hwnd, _lparam):
+        shell = user32.FindWindowExW(top_hwnd, 0, "SHELLDLL_DefView", None)
+        if shell:
+            w = user32.FindWindowExW(0, top_hwnd, "WorkerW", None)
+            if w:
+                workerw[0] = w
+        return True
+
+    user32.EnumWindows(enum_cb, 0)
+    if workerw[0]:
+        _log(f"Classic WorkerW layout detected: workerw={hex(workerw[0])}")
+        return workerw[0], 0
+
+    _log(f"Fallback to Progman: {hex(progman)}")
+    return progman, 0
+
+
+def _find_window_by_title(substr: str) -> int:
+    found = [0]
+    buf = ctypes.create_unicode_buffer(512)
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def enum_cb(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            user32.GetWindowTextW(hwnd, buf, 512)
+            if substr.lower() in buf.value.lower():
+                found[0] = hwnd
+                return False
+        return True
+
+    user32.EnumWindows(enum_cb, 0)
+    return found[0]
+
+
+def _find_browser_exe() -> Optional[str]:
+    candidates = [
+        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return None
+
+
+def is_fullscreen_app_active(own_hwnd: int = 0) -> bool:
+    """Returns True if another foreground application is covering the full monitor."""
+    try:
+        fg = user32.GetForegroundWindow()
+        if not fg or fg == own_hwnd:
+            return False
+        if not user32.IsWindowVisible(fg) or user32.IsIconic(fg):
+            return False
+
+        if dwmapi is not None:
+            cloaked = wt.DWORD(0)
+            if dwmapi.DwmGetWindowAttribute(fg, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+                if cloaked.value != 0:
+                    return False
+
+        cls_buf = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(fg, cls_buf, 128)
+        if cls_buf.value in _IGNORED_SHELL_CLASSES:
+            return False
+
+        title_buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(fg, title_buf, 256)
+        if "spotify wallpaper sync" in title_buf.value.lower():
+            return False
+
+        rect = wt.RECT()
+        if not user32.GetWindowRect(fg, ctypes.byref(rect)):
+            return False
+
+        hmon = user32.MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+        if not hmon:
+            return False
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return False
+
+        mon = mi.rcMonitor
+        return (
+            rect.left <= mon.left
+            and rect.top <= mon.top
+            and rect.right >= mon.right
+            and rect.bottom >= mon.bottom
+        )
+    except Exception:
+        return False
+
+
+class WindowsWallpaperHost:
+    def __init__(self):
+        self.attached_hwnd: int = 0
+        self.is_attached: bool = False
+        self._proc: Optional[subprocess.Popen] = None
+
+    def launch_window(self, url: str, wallpaper_mode: bool = False) -> dict:
+        exe = _find_browser_exe()
+        if not exe:
+            return {"ok": False, "error": "Microsoft Edge or Google Chrome not found."}
+
+        profile_dir = str(DATA_DIR / ".browser_profile")
+        args = [
+            exe,
+            f"--app={url}",
+            f"--user-data-dir={profile_dir}",
+            "--disable-features=msEdgeSidebarV2",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-position=0,0",
+        ]
+        if wallpaper_mode:
+            _enable_dpi_awareness()
+            w = user32.GetSystemMetrics(0)
+            h = user32.GetSystemMetrics(1)
+            args.append(f"--window-size={w},{h}")
+        else:
+            args.append("--window-size=1280,760")
+
+        self._proc = subprocess.Popen(args)
+        if wallpaper_mode:
+            return self.attach_existing("Spotify Wallpaper Sync", wait_sec=8.0)
+        return {"ok": True, "attached": False}
+
+    def attach_existing(self, title_substr: str = "Spotify Wallpaper Sync", wait_sec: float = 6.0) -> dict:
+        _enable_dpi_awareness()
+        hwnd = 0
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            hwnd = _find_window_by_title(title_substr)
+            if hwnd:
+                break
+            time.sleep(0.25)
+
+        if not hwnd:
+            _log("ERROR: Could not find Spotify Wallpaper Sync window.")
+            return {"ok": False, "error": "Could not locate the Spotify Wallpaper Sync window to attach."}
+
+        parent_hwnd, insert_after = _find_desktop_layer()
+        if not parent_hwnd:
+            _log("ERROR: Could not find desktop Progman/WorkerW layer.")
+            return {"ok": False, "error": "Could not locate Windows desktop wallpaper layer."}
+
+        w = user32.GetSystemMetrics(0)
+        h = user32.GetSystemMetrics(1)
+        _log(f"Attaching hwnd={hex(hwnd)} to parent={hex(parent_hwnd)} size={w}x{h}")
+
+        # Strip borders/titlebar and hide from taskbar/Alt-Tab
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP)) | WS_CHILD | WS_VISIBLE
+        user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ex_style = (ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
+
+        user32.SetParent(hwnd, parent_hwnd)
+        user32.SetWindowPos(hwnd, insert_after, 0, 0, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE)
+        user32.ShowWindow(hwnd, SW_SHOW)
+
+        self.attached_hwnd = hwnd
+        self.is_attached = True
+        _log("Attached successfully!")
+        return {"ok": True, "attached": True, "width": w, "height": h}
+
+    def detach(self) -> dict:
+        if self.attached_hwnd:
+            try:
+                user32.PostMessageW(self.attached_hwnd, WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+        self.attached_hwnd = 0
+        self.is_attached = False
+        try:
+            user32.SystemParametersInfoW(0x0014, 0, None, 0x02)
+        except Exception:
+            pass
+        return {"ok": True, "attached": False}

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.browser_profile/
+graphify-out/
+build/
+dist/
+*.spec
+lyrics_cache.json
+settings.json
+wallpaper_debug.log
+.venv/
+venv/

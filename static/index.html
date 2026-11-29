@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify Wallpaper Sync</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <!-- Subtle bottom-left Now Playing badge -->
+  <div class="now-playing" id="nowPlaying">
+    <div class="np-eq" id="npEq"><span></span><span></span><span></span></div>
+    <div class="np-text">
+      <div class="np-title" id="npTitle">Waiting for Spotify...</div>
+      <div class="np-artist" id="npArtist">Play any song on Spotify or click Demo</div>
+    </div>
+    <span class="np-badge" id="npBadge">IDLE</span>
+  </div>
+
+  <!-- Auto-hiding Floating Control Dock -->
+  <div class="control-dock" id="controlDock">
+    <button class="dock-btn active" id="modeWordBtn" title="Pop each word at a random spot with a slim shooting star">✦ Word Mode</button>
+    <button class="dock-btn" id="modeLineBtn" title="Pop whole lyric phrases">💬 Phrase Mode</button>
+    <div class="dock-sep"></div>
+    <div class="offset-group" title="Fine-tune lyric timing if a song is slightly early or late">
+      <button class="dock-btn dock-sm" id="offsetMinusBtn">-100ms</button>
+      <span class="offset-val" id="offsetVal">0ms</span>
+      <button class="dock-btn dock-sm" id="offsetPlusBtn">+100ms</button>
+    </div>
+    <div class="dock-sep"></div>
+    <button class="dock-btn" id="demoBtn">▶ Try Demo</button>
+    <button class="dock-btn dock-primary" id="wallpaperBtn">🖥️ Set as Live Wallpaper</button>
+  </div>
+
+  <!-- Dotted ASCII Arrow Handle (Right-Middle, <= 9 dots) -->
+  <button class="ascii-arrow-btn" id="asciiArrowBtn" title="Wallpaper Settings" aria-label="Open Wallpaper Settings">
+    <pre class="ascii-arrow" aria-hidden="true">  ·
+ ··
+··
+ ··
+  ·</pre>
+  </button>
+
+  <!-- Slide-out Wallpaper Settings Drawer -->
+  <div class="settings-drawer" id="settingsDrawer">
+    <div class="sd-header">
+      <span>Wallpaper Settings</span>
+      <button class="sd-close" id="sdCloseBtn" aria-label="Close">×</button>
+    </div>
+
+    <div class="sd-section">
+      <div class="sd-label">Theme</div>
+      <div class="sd-theme-list">
+        <button class="sd-choice active" data-theme="monochrome">Monochrome</button>
+        <button class="sd-choice" data-theme="album_full">Album Colors</button>
+        <button class="sd-choice" data-theme="album_lyrics">Black + Album Lyrics</button>
+      </div>
+    </div>
+
+    <div class="sd-section">
+      <div class="sd-label">Lyric Mode</div>
+      <div class="sd-row">
+        <button class="sd-choice active" id="sdWordBtn">Word</button>
+        <button class="sd-choice" id="sdLineBtn">Phrase</button>
+      </div>
+    </div>
+
+    <div class="sd-section">
+      <div class="sd-label">Sync Offset</div>
+      <div class="sd-row">
+        <button class="sd-choice" id="sdOffsetMinus">-100ms</button>
+        <span class="sd-val" id="sdOffsetVal">0ms</span>
+        <button class="sd-choice" id="sdOffsetPlus">+100ms</button>
+      </div>
+    </div>
+
+    <div class="sd-section">
+      <label class="sd-toggle">
+        <input type="checkbox" id="sdAutoPause" checked />
+        <span>Auto-pause on fullscreen apps</span>
+      </label>
+    </div>
+
+    <div class="sd-section sd-actions">
+      <button class="sd-choice" id="sdDemoBtn">▶ Try Demo</button>
+      <button class="sd-choice sd-primary" id="sdWallpaperBtn">🖥️ Set Wallpaper</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/static/wallpaper.js"></script>
+</body>
+</html>

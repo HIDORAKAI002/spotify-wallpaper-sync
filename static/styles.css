@@ -1,0 +1,351 @@
+:root {
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000000;
+  font-family: var(--font-ui);
+  color: #ffffff;
+  user-select: none;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  background: #000000;
+}
+
+/* Ultra-minimal AMOLED Now Playing Badge */
+.now-playing {
+  position: fixed;
+  left: 28px;
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 10;
+  transition: opacity 0.3s var(--ease);
+}
+
+.np-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+}
+
+.np-eq span {
+  width: 2px;
+  height: 5px;
+  border-radius: 99px;
+  background: #ffffff;
+  transition: height 0.08s linear;
+}
+
+.np-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-artist {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.np-badge.synced,
+.np-badge.demo {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* Floating Control Dock */
+.control-dock {
+  position: fixed;
+  right: 28px;
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(8, 8, 8, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  z-index: 20;
+  transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
+}
+
+.control-dock.hidden {
+  opacity: 0;
+  transform: translateY(14px);
+  pointer-events: none;
+}
+
+.dock-btn {
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e5e5e5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s, transform 0.15s var(--ease), border-color 0.18s;
+}
+
+.dock-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  transform: translateY(-1px);
+}
+
+.dock-btn.active {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #ffffff;
+}
+
+.dock-btn.dock-primary {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
+}
+
+.dock-sm {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.dock-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.offset-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.offset-val {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.65);
+  min-width: 44px;
+  text-align: center;
+}
+
+.toast {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #0a0a0a;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-size: 13px;
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+  z-index: 50;
+  transition: opacity 0.22s, transform 0.22s var(--ease);
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Dotted ASCII Arrow Handle (Right Middle, 8 dots) */
+.ascii-arrow-btn {
+  position: fixed;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 10px 7px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  z-index: 30;
+  opacity: 0.32;
+  transition: opacity 0.25s var(--ease), transform 0.25s var(--ease);
+}
+
+.ascii-arrow-btn:hover,
+.ascii-arrow-btn.active {
+  opacity: 0.95;
+  transform: translateY(-50%) translateX(-2px);
+}
+
+.ascii-arrow {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 0.72;
+  letter-spacing: 1px;
+  color: var(--theme-fg, #ffffff);
+  pointer-events: none;
+}
+
+/* Slide-out Wallpaper Settings Drawer */
+.settings-drawer {
+  position: fixed;
+  right: 40px;
+  top: 50%;
+  transform: translateY(-50%) translateX(16px);
+  width: 248px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(10, 10, 14, 0.92);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--theme-fg, #ffffff);
+  z-index: 35;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+}
+
+.settings-drawer.open {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+  pointer-events: auto;
+}
+
+.sd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+  margin-bottom: 12px;
+}
+
+.sd-close {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sd-section {
+  margin-bottom: 11px;
+}
+
+.sd-section:last-child {
+  margin-bottom: 0;
+}
+
+.sd-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  margin-bottom: 6px;
+}
+
+.sd-theme-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sd-choice {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4ea;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s;
+}
+
+.sd-row .sd-choice {
+  text-align: center;
+}
+
+.sd-choice:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.sd-choice.active {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: var(--theme-accent, rgba(255, 255, 255, 0.6));
+  color: #ffffff;
+}
+
+.sd-choice.sd-primary {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.sd-val {
+  font-size: 11px;
+  min-width: 44px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.sd-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+}
+
+.sd-actions {
+  display: flex;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}

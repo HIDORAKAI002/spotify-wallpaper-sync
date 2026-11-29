@@ -1,0 +1,326 @@
+import asyncio
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from aiohttp import web
+
+from spotify_media import SpotifyMediaTracker
+from lyrics_engine import LyricsEngine, build_demo_lyrics
+from audio_analyzer import AudioToneAnalyzer
+from wallpaper_host import WindowsWallpaperHost, is_fullscreen_app_active
+
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+if getattr(sys, "frozen", False):
+    DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SpotifyWallpaperSync"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+else:
+    DATA_DIR = Path(__file__).resolve().parent
+
+STATIC_DIR = BUNDLE_DIR / "static"
+SETTINGS_PATH = DATA_DIR / "settings.json"
+PORT = 8787
+VALID_THEMES = {"monochrome", "album_full", "album_lyrics"}
+DEMO_PALETTE = {
+    "bg": "#0b091a",
+    "fg": "#ebe8ff",
+    "lyrics": "#a992ff",
+    "accent": "#7c5cff",
+    "rgb": [169, 146, 255],
+}
+
+
+class WallpaperSyncServer:
+    def __init__(self):
+        self.media = SpotifyMediaTracker()
+        self.lyrics = LyricsEngine()
+        self.audio = AudioToneAnalyzer()
+        self.host = WindowsWallpaperHost()
+        self.ws_clients: set[web.WebSocketResponse] = set()
+
+        self.current_track_id: str = ""
+        self.current_lyrics: dict = {"status": "idle", "lines": [], "words": []}
+        self.demo_mode: bool = False
+        self.demo_start_ts: float = time.monotonic()
+        self.demo_lyrics: dict = build_demo_lyrics()
+        self.sync_offset_ms: int = 0
+        self.theme: str = "monochrome"
+        self.auto_pause_fullscreen: bool = True
+        self.paused_for_fullscreen: bool = False
+        self._lyrics_task: asyncio.Task | None = None
+        self._load_settings()
+
+    def _load_settings(self):
+        if SETTINGS_PATH.exists():
+            try:
+                data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+                if data.get("theme") in VALID_THEMES:
+                    self.theme = data["theme"]
+                try:
+                    if data.get("sync_offset_ms") is not None:
+                        self.sync_offset_ms = int(data["sync_offset_ms"])
+                except (TypeError, ValueError):
+                    pass
+                if "auto_pause_fullscreen" in data:
+                    self.auto_pause_fullscreen = bool(data["auto_pause_fullscreen"])
+            except Exception:
+                pass
+
+    def _save_settings(self):
+        try:
+            tmp = SETTINGS_PATH.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({
+                    "theme": self.theme,
+                    "sync_offset_ms": self.sync_offset_ms,
+                    "auto_pause_fullscreen": self.auto_pause_fullscreen,
+                }, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, SETTINGS_PATH)
+        except Exception:
+            pass
+
+    async def broadcast(self, msg: dict):
+        if not self.ws_clients:
+            return
+        raw = json.dumps(msg)
+        dead = []
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_str(raw)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.ws_clients.discard(ws)
+
+    def _active_payload(self) -> dict:
+        if self.demo_mode:
+            pos = (time.monotonic() - self.demo_start_ts) % 32.0
+            track = {
+                "track_id": "demo::fox",
+                "title": "Demo: Shooting Star Lyrics",
+                "artist": "Spotify Wallpaper Sync",
+                "album": "Live Preview",
+                "is_playing": True,
+                "position_sec": round(pos, 3),
+                "duration_sec": 32.0,
+                "palette": DEMO_PALETTE,
+            }
+            lyr = self.demo_lyrics
+            lyr_status = "synced"
+        else:
+            track = self.media.snapshot()
+            lyr = self.current_lyrics
+            lyr_status = lyr.get("status", "idle")
+        return {
+            "track": track,
+            "lyrics_status": lyr_status,
+            "sync_offset_ms": self.sync_offset_ms,
+            "demo_mode": self.demo_mode,
+            "wallpaper_attached": self.host.is_attached,
+            "theme": self.theme,
+            "auto_pause_fullscreen": self.auto_pause_fullscreen,
+            "paused_for_fullscreen": self.paused_for_fullscreen,
+            "audio": self.audio.snapshot(),
+        }
+
+    async def media_and_telemetry_loop(self):
+        last_media_poll = 0.0
+        while True:
+            try:
+                now = time.monotonic()
+                if now - last_media_poll >= 0.45:
+                    last_media_poll = now
+                    self.paused_for_fullscreen = (
+                        is_fullscreen_app_active(self.host.attached_hwnd)
+                        if self.auto_pause_fullscreen
+                        else False
+                    )
+                    snap = await self.media.poll()
+                    tid = snap.get("track_id", "")
+                    if not tid and self.current_track_id:
+                        self.current_track_id = ""
+                        self.current_lyrics = {"status": "idle", "lines": [], "words": []}
+                        if self._lyrics_task and not self._lyrics_task.done():
+                            self._lyrics_task.cancel()
+                        await self.broadcast({"type": "lyrics", "track_id": "", "data": self.current_lyrics})
+                    elif tid and tid != self.current_track_id:
+                        self.current_track_id = tid
+                        self.current_lyrics = {"status": "loading", "lines": [], "words": []}
+                        await self.broadcast({"type": "lyrics", "track_id": tid, "data": self.current_lyrics})
+                        if self._lyrics_task and not self._lyrics_task.done():
+                            self._lyrics_task.cancel()
+                        self._lyrics_task = asyncio.create_task(self._fetch_and_broadcast_lyrics(tid, snap))
+
+                if self.ws_clients:
+                    await self.broadcast({"type": "tick", "data": self._active_payload()})
+                await asyncio.sleep(0.45 if self.paused_for_fullscreen else 0.033)  # ~30 FPS (throttled when paused)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(0.2)
+
+    async def _fetch_and_broadcast_lyrics(self, tid: str, snap: dict):
+        try:
+            fetched = await self.lyrics.fetch_lyrics(
+                snap["title"], snap["artist"], snap["album"], snap["duration_sec"]
+            )
+            if tid == self.current_track_id:
+                self.current_lyrics = fetched
+                await self.broadcast({"type": "lyrics", "track_id": tid, "data": fetched})
+        except asyncio.CancelledError:
+            pass
+
+
+app_state = WallpaperSyncServer()
+
+
+async def index_handler(_req):
+    return web.FileResponse(STATIC_DIR / "index.html")
+
+
+async def ws_handler(req):
+    ws = web.WebSocketResponse()
+    await ws.prepare(req)
+    app_state.ws_clients.add(ws)
+    try:
+        # Send initial state + lyrics immediately
+        lyr = app_state.demo_lyrics if app_state.demo_mode else app_state.current_lyrics
+        tid = "demo::fox" if app_state.demo_mode else app_state.current_track_id
+        await ws.send_str(json.dumps({"type": "lyrics", "track_id": tid, "data": lyr}))
+        await ws.send_str(json.dumps({"type": "tick", "data": app_state._active_payload()}))
+        async for msg in ws:
+            if msg.type != web.WSMsgType.TEXT:
+                continue
+            try:
+                data = json.loads(msg.data)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            act = data.get("action")
+            if act == "toggle_demo":
+                app_state.demo_mode = bool(data.get("enabled", not app_state.demo_mode))
+                app_state.demo_start_ts = time.monotonic()
+                lyr2 = app_state.demo_lyrics if app_state.demo_mode else app_state.current_lyrics
+                tid2 = "demo::fox" if app_state.demo_mode else app_state.current_track_id
+                await app_state.broadcast({"type": "lyrics", "track_id": tid2, "data": lyr2})
+            elif act == "set_offset":
+                try:
+                    app_state.sync_offset_ms = int(data.get("offset_ms", 0))
+                except (TypeError, ValueError):
+                    continue
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_theme":
+                t = str(data.get("theme", "monochrome"))
+                if t in VALID_THEMES:
+                    app_state.theme = t
+                    app_state._save_settings()
+                    await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_auto_pause":
+                app_state.auto_pause_fullscreen = bool(data.get("enabled", True))
+                if not app_state.auto_pause_fullscreen:
+                    app_state.paused_for_fullscreen = False
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+    finally:
+        app_state.ws_clients.discard(ws)
+    return ws
+
+
+async def api_attach(_req):
+    res = await asyncio.get_running_loop().run_in_executor(
+        None, app_state.host.attach_existing, "Spotify Wallpaper Sync", 4.0
+    )
+    return web.json_response(res)
+
+
+async def api_launch(req):
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    wallpaper_mode = bool(body.get("wallpaper", False))
+    url = f"http://127.0.0.1:{PORT}" + ("?wallpaper=1" if wallpaper_mode else "")
+    res = await asyncio.get_running_loop().run_in_executor(
+        None, app_state.host.launch_window, url, wallpaper_mode
+    )
+    return web.json_response(res)
+
+
+async def api_detach(_req):
+    res = app_state.host.detach()
+    return web.json_response(res)
+
+
+async def api_state(_req):
+    return web.json_response(app_state._active_payload())
+
+
+async def on_startup(app):
+    app_state.audio.start()
+    app["loop_task"] = asyncio.create_task(app_state.media_and_telemetry_loop())
+
+
+async def on_cleanup(app):
+    t = app.get("loop_task")
+    if t and not t.done():
+        t.cancel()
+        try:
+            await t
+        except asyncio.CancelledError:
+            pass
+    if app_state._lyrics_task and not app_state._lyrics_task.done():
+        app_state._lyrics_task.cancel()
+    app_state.audio.stop()
+    app_state.host.detach()
+
+
+def create_app():
+    app = web.Application()
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+    app.router.add_get("/", index_handler)
+    app.router.add_get("/ws", ws_handler)
+    app.router.add_get("/api/state", api_state)
+    app.router.add_post("/api/wallpaper/attach", api_attach)
+    app.router.add_post("/api/wallpaper/detach", api_detach)
+    app.router.add_post("/api/wallpaper/launch", api_launch)
+    app.router.add_static("/static", STATIC_DIR)
+    return app
+
+
+if __name__ == "__main__":
+    wallpaper_arg = "--wallpaper" in sys.argv
+    no_window = "--no-window" in sys.argv
+    url = f"http://127.0.0.1:{PORT}" + ("?wallpaper=1" if wallpaper_arg else "")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        if s.connect_ex(("127.0.0.1", PORT)) == 0:
+            if not no_window:
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{PORT}/api/wallpaper/launch",
+                        data=json.dumps({"wallpaper": wallpaper_arg}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    urllib.request.urlopen(req, timeout=10).read()
+                except Exception:
+                    app_state.host.launch_window(url, wallpaper_mode=wallpaper_arg)
+            sys.exit(0)
+
+    if not no_window:
+        t = threading.Timer(0.9, app_state.host.launch_window, args=(url, wallpaper_arg))
+        t.daemon = True
+        t.start()
+
+    print(f"Spotify Wallpaper Sync running at {url}")
+    web.run_app(create_app(), host="127.0.0.1", port=PORT, print=None)

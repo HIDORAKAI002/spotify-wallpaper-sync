@@ -1,0 +1,572 @@
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d");
+const $ = (id) => document.getElementById(id);
+
+const isWallpaperQuery = new URLSearchParams(location.search).get("wallpaper") === "1";
+
+let W = window.innerWidth;
+let H = window.innerHeight;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(W * dpr);
+  canvas.height = Math.floor(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// --- Live State ---
+let ws = null;
+let displayMode = "word"; // "word" | "line"
+let lyricsData = { status: "idle", lines: [], words: [] };
+let trackState = { title: "", artist: "", is_playing: false, position_sec: 0, duration_sec: 0 };
+let audioState = { bass: 0, mids: 0, highs: 0, energy: 0, tone: 0.5, beat: false, beat_strength: 0 };
+let syncOffsetMs = 0;
+let demoMode = false;
+let wallpaperAttached = isWallpaperQuery;
+let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics"
+let lastThemeSetAt = 0;
+let autoPauseFullscreen = true;
+let pausedForFullscreen = false;
+let rafId = null;
+let albumPalette = {
+  bg: "#06060a",
+  fg: "#f0f0f5",
+  lyrics: "#ffffff",
+  accent: "#ffffff",
+  rgb: [255, 255, 255],
+};
+
+let anchorPos = 0;
+let anchorWall = performance.now() / 1000;
+
+// --- Pure Minimal Entities (ZERO particles, ZERO arcs) ---
+let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireAt }
+let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
+let scheduledIds = new Set();
+let lastPivot = { x: W * 0.5, y: H * 0.45 };
+let hasLastPivot = false;
+let lastTrackId = "";
+let lastClockPos = 0;
+
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window._tTimer);
+  window._tTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function getFontSize() {
+  return displayMode === "word"
+    ? Math.max(48, Math.min(86, Math.round(W * 0.048)))
+    : Math.max(26, Math.min(44, Math.round(W * 0.025)));
+}
+
+function pivotOffsetY() {
+  return Math.round(getFontSize() * 0.68);
+}
+
+function pickCleanPosition(prevX, prevY) {
+  const marginX = Math.max(150, W * 0.11);
+  const marginY = Math.max(95, H * 0.10);
+  const maxX = Math.max(marginX, W - marginX);
+  const maxY = Math.max(marginY, H - Math.max(110, H * 0.13));
+  const minSpread = 280;
+  const maxSpread = Math.min(820, Math.max(W, H) * 0.62);
+
+  let best = { x: W * 0.5, y: H * 0.48 };
+  let bestScore = -1e9;
+
+  for (let attempt = 0; attempt < 36; attempt++) {
+    const x = marginX + Math.random() * Math.max(0, maxX - marginX);
+    const y = marginY + Math.random() * Math.max(0, maxY - marginY);
+
+    const distPrev = Math.hypot(x - prevX, y - prevY);
+    let score = 0;
+    if (distPrev >= minSpread && distPrev <= maxSpread) score += 150;
+    else score -= Math.abs(distPrev - (minSpread + maxSpread) * 0.5) * 0.35;
+
+    for (const n of activeNodes) {
+      const d = Math.hypot(x - n.x, y - n.y);
+      if (d < 210) score -= (210 - d) * 3.8;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, y };
+    }
+  }
+  return best;
+}
+
+function getCurrentSongTime() {
+  const nowS = performance.now() / 1000;
+  let t = anchorPos;
+  if (trackState.is_playing) {
+    t += Math.max(0, nowS - anchorWall);
+  }
+  return t + syncOffsetMs / 1000;
+}
+
+function resetVisualTimeline() {
+  activeNodes = [];
+  shootingStars = [];
+  scheduledIds.clear();
+  hasLastPivot = false;
+  lastPivot = { x: W * 0.5, y: H * 0.45 };
+}
+
+function scheduleUpcomingLyrics(songTime) {
+  if (songTime < lastClockPos - 1.2) {
+    resetVisualTimeline();
+  }
+  lastClockPos = songTime;
+
+  const items = displayMode === "word" ? (lyricsData.words || []) : (lyricsData.lines || []);
+  if (!items.length) return;
+
+  const leadTime = 0.34;
+  const pOff = pivotOffsetY();
+
+  for (const item of items) {
+    const id = displayMode === "word" ? item.id : `line-${item.idx}`;
+    if (scheduledIds.has(id)) continue;
+
+    if (item.start - leadTime <= songTime && item.start >= songTime - 0.30) {
+      scheduledIds.add(id);
+      const pos = pickCleanPosition(lastPivot.x, lastPivot.y + pOff);
+      const pivotX = pos.x;
+      const pivotY = pos.y - pOff;
+
+      const startAt = Math.min(songTime, item.start - 0.12);
+      const arriveAt = Math.max(startAt + 0.12, item.start);
+
+      if (hasLastPivot) {
+        shootingStars.push({
+          x0: lastPivot.x,
+          y0: lastPivot.y,
+          x1: pivotX,
+          y1: pivotY,
+          startAt,
+          arriveAt,
+        });
+      }
+
+      activeNodes.push({
+        id,
+        text: item.text,
+        x: pos.x,
+        y: pos.y,
+        pivotX,
+        pivotY,
+        arriveAt,
+        expireAt: Math.max(item.end + 1.35, arriveAt + 1.85),
+      });
+
+      lastPivot = { x: pivotX, y: pivotY };
+      hasLastPivot = true;
+    }
+  }
+}
+
+// Speed-ramp easing: fast punchy entrance that smoothly locks into place
+function easeOutExpo(t) {
+  return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+// Pure tiny 4-point star at the head of the straight shooting star
+function drawStarPoint(x, y, radius, alpha, rgb = [255, 255, 255]) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+  ctx.shadowColor = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.9)`;
+  ctx.shadowBlur = 12;
+
+  ctx.beginPath();
+  ctx.moveTo(0, -radius);
+  ctx.quadraticCurveTo(0, 0, radius, 0);
+  ctx.quadraticCurveTo(0, 0, 0, radius);
+  ctx.quadraticCurveTo(0, 0, -radius, 0);
+  ctx.quadraticCurveTo(0, 0, 0, -radius);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function getThemeColors() {
+  if (activeTheme === "album_full") {
+    return {
+      bg: albumPalette.bg || "#06060a",
+      rgb: albumPalette.rgb || [255, 255, 255],
+      useGlow: true,
+      useBgWash: true,
+    };
+  }
+  if (activeTheme === "album_lyrics") {
+    return {
+      bg: "#000000",
+      rgb: albumPalette.rgb || [255, 255, 255],
+      useGlow: true,
+      useBgWash: false,
+    };
+  }
+  return {
+    bg: "#000000",
+    rgb: [255, 255, 255],
+    useGlow: false,
+    useBgWash: false,
+  };
+}
+
+function applyThemeUI() {
+  const root = document.documentElement;
+  const isAlbum = activeTheme !== "monochrome";
+  const fg = isAlbum ? (albumPalette.fg || "#f0f0f5") : "#ffffff";
+  const accent = isAlbum ? (albumPalette.accent || "#ffffff") : "#ffffff";
+  root.style.setProperty("--theme-fg", fg);
+  root.style.setProperty("--theme-accent", accent);
+
+  const np = $("nowPlaying");
+  if (np) {
+    const isHex = /^#[0-9a-f]{6}$/i.test(accent);
+    np.style.borderColor = (isAlbum && isHex) ? `${accent}44` : "rgba(255, 255, 255, 0.12)";
+    np.style.color = fg;
+  }
+  const eqBars = $("npEq").children;
+  for (const bar of eqBars) {
+    bar.style.background = isAlbum ? accent : "#ffffff";
+  }
+  document.querySelectorAll("[data-theme]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.theme === activeTheme);
+  });
+}
+
+// --- 60 FPS Render Loop ---
+function render() {
+  if (pausedForFullscreen) {
+    rafId = null;
+    return;
+  }
+
+  const songTime = getCurrentSongTime();
+
+  if (trackState.is_playing) {
+    scheduleUpcomingLyrics(songTime);
+  }
+
+  const theme = getThemeColors();
+  const [cr, cg, cb] = theme.rgb;
+
+  // 1. Theme Background
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, W, H);
+  if (theme.useBgWash) {
+    const wash = ctx.createRadialGradient(W * 0.5, H * 0.48, 0, W * 0.5, H * 0.48, Math.max(W, H) * 0.65);
+    wash.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.11)`);
+    wash.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // 2. Straight-Line Shooting Star + Lingering Fading Trail of Light
+  const trailLifeSec = 1.35;
+  for (let i = shootingStars.length - 1; i >= 0; i--) {
+    const st = shootingStars[i];
+    const dur = Math.max(0.06, st.arriveAt - st.startAt);
+    const p = (songTime - st.startAt) / dur;
+    const afterSec = songTime - st.arriveAt;
+
+    if (afterSec > trailLifeSec) {
+      shootingStars.splice(i, 1);
+      continue;
+    }
+
+    if (p < 0) continue;
+
+    if (p <= 1.0) {
+      // Active flight
+      const headP = easeOutExpo(Math.max(0, Math.min(1, p)));
+      const tailP = easeOutExpo(Math.max(0, Math.min(1, p - 0.35))) * 0.35;
+      const hx = st.x0 + (st.x1 - st.x0) * headP;
+      const hy = st.y0 + (st.y1 - st.y0) * headP;
+      const tx = st.x0 + (st.x1 - st.x0) * tailP;
+      const ty = st.y0 + (st.y1 - st.y0) * tailP;
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(tx, ty, hx, hy);
+      grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+      grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
+      grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = "round";
+      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, 0.85)`;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.restore();
+
+      drawStarPoint(hx, hy, 5.4, 1.0, theme.rgb);
+    } else {
+      // Lingering fading trail of light after arrival (continues smoothly from 0.35 -> 0.96)
+      const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
+      const shrink = 0.35 + (1 - decay) * 0.61;
+      const tx = st.x0 + (st.x1 - st.x0) * shrink;
+      const ty = st.y0 + (st.y1 - st.y0) * shrink;
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(tx, ty, st.x1, st.y1);
+      grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+      grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
+      grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.1 + 0.4 * decay;
+      ctx.lineCap = "round";
+      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${0.85 * decay})`;
+      ctx.shadowBlur = 8 * decay;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(st.x1, st.y1);
+      ctx.stroke();
+      ctx.restore();
+
+      if (afterSec < 0.22) {
+        drawStarPoint(st.x1, st.y1, 5.0 * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+      }
+    }
+  }
+
+  // 3. Speed-Ramp Editorial Typography
+  const fontSize = getFontSize();
+  const beatBreath = theme.useGlow ? (audioState.beat_strength || 0) * 0.035 : 0;
+  for (let i = activeNodes.length - 1; i >= 0; i--) {
+    const n = activeNodes[i];
+    if (songTime < n.arriveAt) continue;
+
+    const age = songTime - n.arriveAt;
+    const rem = n.expireAt - songTime;
+    if (rem <= 0) {
+      activeNodes.splice(i, 1);
+      continue;
+    }
+
+    // Speed-ramp pop-in: fast snap from 0.84 -> 1.00 with subtle vertical settle
+    const ramp = easeOutExpo(Math.min(1, age / 0.26));
+    const scale = 0.84 + 0.16 * ramp + beatBreath;
+    const offsetY = (1 - ramp) * 10;
+    const fadeOut = Math.min(1, rem / 0.65);
+    const alpha = Math.min(1, age / 0.08) * fadeOut;
+
+    ctx.save();
+    ctx.translate(n.x, n.y + offsetY);
+    ctx.scale(scale, scale);
+    ctx.font = `italic 500 ${fontSize}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (theme.useGlow) {
+      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${(0.42 + (audioState.energy || 0) * 0.35) * alpha})`;
+      ctx.shadowBlur = 14 + (audioState.beat_strength || 0) * 10;
+    }
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
+    ctx.fillText(n.text, 0, 0);
+    ctx.restore();
+  }
+
+  // Mini EQ bars in Now Playing badge
+  const eqBars = $("npEq").children;
+  if (eqBars.length === 3) {
+    eqBars[0].style.height = `${Math.max(4, Math.round(4 + audioState.bass * 10))}px`;
+    eqBars[1].style.height = `${Math.max(4, Math.round(4 + audioState.mids * 10))}px`;
+    eqBars[2].style.height = `${Math.max(4, Math.round(4 + audioState.highs * 10))}px`;
+  }
+
+  rafId = requestAnimationFrame(render);
+}
+rafId = requestAnimationFrame(render);
+
+// --- WebSocket Connection ---
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "lyrics") {
+      lyricsData = msg.data || { status: "idle", lines: [], words: [] };
+      resetVisualTimeline();
+    } else if (msg.type === "tick") {
+      const d = msg.data;
+      audioState = d.audio || audioState;
+      syncOffsetMs = d.sync_offset_ms || 0;
+      demoMode = !!d.demo_mode;
+      wallpaperAttached = !!d.wallpaper_attached || isWallpaperQuery;
+      if (d.theme && d.theme !== activeTheme && (performance.now() - lastThemeSetAt > 600)) {
+        activeTheme = d.theme;
+      }
+      if (typeof d.auto_pause_fullscreen === "boolean") {
+        autoPauseFullscreen = d.auto_pause_fullscreen;
+        $("sdAutoPause").checked = autoPauseFullscreen;
+      }
+      const nextPaused = !!d.paused_for_fullscreen;
+      if (pausedForFullscreen && !nextPaused && rafId === null) {
+        pausedForFullscreen = false;
+        rafId = requestAnimationFrame(render);
+      } else {
+        pausedForFullscreen = nextPaused;
+      }
+
+      const tr = d.track || {};
+      if (tr.palette) {
+        albumPalette = tr.palette;
+      }
+      applyThemeUI();
+      if (tr.track_id !== lastTrackId) {
+        lastTrackId = tr.track_id || "";
+        resetVisualTimeline();
+      }
+      trackState = tr;
+
+      const curEst = getCurrentSongTime() - syncOffsetMs / 1000;
+      if (!tr.is_playing || Math.abs((tr.position_sec || 0) - curEst) > 0.35) {
+        anchorPos = tr.position_sec || 0;
+        anchorWall = performance.now() / 1000;
+      }
+
+      $("npTitle").textContent = tr.title || "Waiting for Spotify...";
+      $("npArtist").textContent = tr.artist || "Play any track on Spotify or click Try Demo";
+      const badge = $("npBadge");
+      if (demoMode) {
+        badge.textContent = "DEMO";
+        badge.className = "np-badge demo";
+      } else if (d.lyrics_status === "synced") {
+        badge.textContent = "SYNCED";
+        badge.className = "np-badge synced";
+      } else if (d.lyrics_status === "loading") {
+        badge.textContent = "FETCHING";
+        badge.className = "np-badge";
+      } else if (d.lyrics_status === "not_found") {
+        badge.textContent = "NO LYRICS";
+        badge.className = "np-badge";
+      } else {
+        badge.textContent = tr.is_playing ? "PLAYING" : "IDLE";
+        badge.className = "np-badge";
+      }
+
+      const offsetLabel = `${syncOffsetMs >= 0 ? "+" : ""}${syncOffsetMs}ms`;
+      $("offsetVal").textContent = offsetLabel;
+      $("sdOffsetVal").textContent = offsetLabel;
+      $("demoBtn").classList.toggle("active", demoMode);
+      $("demoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
+      $("sdDemoBtn").classList.toggle("active", demoMode);
+      $("sdDemoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
+      $("wallpaperBtn").textContent = wallpaperAttached ? "↩ Detach Wallpaper" : "🖥️ Set as Live Wallpaper";
+      $("sdWallpaperBtn").textContent = wallpaperAttached ? "↩ Detach" : "🖥️ Set Wallpaper";
+    }
+  };
+  ws.onclose = () => setTimeout(connectWS, 1500);
+}
+connectWS();
+
+// --- Controls & Auto-Hide Dock ---
+function sendWS(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
+function setDisplayMode(mode) {
+  displayMode = mode;
+  $("modeWordBtn").classList.toggle("active", mode === "word");
+  $("modeLineBtn").classList.toggle("active", mode === "line");
+  $("sdWordBtn").classList.toggle("active", mode === "word");
+  $("sdLineBtn").classList.toggle("active", mode === "line");
+  resetVisualTimeline();
+  showToast(mode === "word" ? "Word-by-Word Mode" : "Phrase Mode");
+}
+
+$("modeWordBtn").onclick = () => setDisplayMode("word");
+$("modeLineBtn").onclick = () => setDisplayMode("line");
+$("sdWordBtn").onclick = () => setDisplayMode("word");
+$("sdLineBtn").onclick = () => setDisplayMode("line");
+
+$("offsetMinusBtn").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 100 });
+$("offsetPlusBtn").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 100 });
+$("sdOffsetMinus").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 100 });
+$("sdOffsetPlus").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 100 });
+
+$("demoBtn").onclick = () => sendWS({ action: "toggle_demo", enabled: !demoMode });
+$("sdDemoBtn").onclick = () => sendWS({ action: "toggle_demo", enabled: !demoMode });
+
+async function toggleWallpaperAttach() {
+  if (wallpaperAttached) {
+    await fetch("/api/wallpaper/detach", { method: "POST" });
+    showToast("Desktop wallpaper restored!");
+  } else {
+    showToast("Attaching behind Windows desktop icons...");
+    const res = await fetch("/api/wallpaper/attach", { method: "POST" });
+    const data = await res.json();
+    if (data.ok) {
+      $("controlDock").classList.add("hidden");
+      showToast("Attached as Live Desktop Wallpaper!");
+    } else {
+      showToast("Could not attach: " + (data.error || "Unknown error"));
+    }
+  }
+}
+
+$("wallpaperBtn").onclick = toggleWallpaperAttach;
+$("sdWallpaperBtn").onclick = toggleWallpaperAttach;
+
+// Dotted ASCII Arrow Handle & Settings Drawer
+function toggleSettingsDrawer(force) {
+  const drawer = $("settingsDrawer");
+  const btn = $("asciiArrowBtn");
+  const open = typeof force === "boolean" ? force : !drawer.classList.contains("open");
+  drawer.classList.toggle("open", open);
+  btn.classList.toggle("active", open);
+}
+
+$("asciiArrowBtn").onclick = () => toggleSettingsDrawer();
+$("sdCloseBtn").onclick = () => toggleSettingsDrawer(false);
+canvas.addEventListener("click", () => toggleSettingsDrawer(false));
+
+document.querySelectorAll("[data-theme]").forEach((btn) => {
+  btn.onclick = () => {
+    activeTheme = btn.dataset.theme;
+    lastThemeSetAt = performance.now();
+    applyThemeUI();
+    sendWS({ action: "set_theme", theme: activeTheme });
+    showToast(`Theme: ${btn.textContent}`);
+  };
+});
+
+$("sdAutoPause").onchange = (e) => {
+  autoPauseFullscreen = e.target.checked;
+  sendWS({ action: "set_auto_pause", enabled: autoPauseFullscreen });
+  showToast(autoPauseFullscreen ? "Fullscreen auto-pause ON" : "Fullscreen auto-pause OFF");
+};
+
+let hideTimer = null;
+function revealDock() {
+  if (isWallpaperQuery) return;
+  $("controlDock").classList.remove("hidden");
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => $("controlDock").classList.add("hidden"), 3800);
+}
+window.addEventListener("mousemove", revealDock);
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "h") $("controlDock").classList.toggle("hidden");
+  if (e.key === "Escape") toggleSettingsDrawer(false);
+});
+if (isWallpaperQuery) {
+  $("controlDock").classList.add("hidden");
+} else {
+  revealDock();
+}
