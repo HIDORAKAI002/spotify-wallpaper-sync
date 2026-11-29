@@ -11,6 +11,10 @@
 
 [**Download Windows `.exe` (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0) · [**Report a Bug**](../../issues)
 
+<br/>
+
+![Spotify Wallpaper Sync Live Desktop Preview](assets/preview.jpg)
+
 </div>
 
 ---
