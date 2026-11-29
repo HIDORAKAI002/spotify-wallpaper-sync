@@ -52,6 +52,37 @@ user32.GetCursorPos.restype = wt.BOOL
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = ctypes.c_short
 
+user32.IsWindow.argtypes = [wt.HWND]
+user32.IsWindow.restype = wt.BOOL
+
+user32.WindowFromPoint.argtypes = [wt.POINT]
+user32.WindowFromPoint.restype = wt.HWND
+
+user32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+user32.GetAncestor.restype = wt.HWND
+
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+
+user32.RedrawWindow.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT), wt.HRGN, wt.UINT]
+user32.RedrawWindow.restype = wt.BOOL
+
+kernel32 = ctypes.windll.kernel32
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
+kernel32.TerminateProcess.restype = wt.BOOL
+kernel32.CloseHandle.argtypes = [wt.HANDLE]
+kernel32.CloseHandle.restype = wt.BOOL
+
+GA_ROOT = 2
+PROCESS_TERMINATE = 0x0001
+RDW_INVALIDATE = 0x0001
+RDW_ERASE = 0x0004
+RDW_FRAME = 0x0400
+RDW_ALLCHILDREN = 0x0080
+RDW_UPDATENOW = 0x0100
+SW_HIDE = 0
 VK_LBUTTON = 0x01
 VK_F11 = 0x7A
 KEYEVENTF_KEYUP = 0x0002
@@ -313,17 +344,31 @@ class DesktopMouseBridge:
             self._was_down = False
             return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
         try:
-            fg = user32.GetForegroundWindow()
-            cls_buf = ctypes.create_unicode_buffer(128)
-            if fg:
-                user32.GetClassNameW(fg, cls_buf, 128)
-            on_desktop = cls_buf.value in {"Progman", "WorkerW"}
-            if not on_desktop:
-                self._was_down = False
-                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+            is_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+            clicked_edge = is_down and not self._was_down
+            self._was_down = is_down
 
             pt = wt.POINT()
             if not user32.GetCursorPos(ctypes.byref(pt)):
+                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+
+            under = user32.WindowFromPoint(pt)
+            root = user32.GetAncestor(under, GA_ROOT) if under else 0
+            cls_under = ctypes.create_unicode_buffer(128)
+            cls_root = ctypes.create_unicode_buffer(128)
+            if under:
+                user32.GetClassNameW(under, cls_under, 128)
+            if root:
+                user32.GetClassNameW(root, cls_root, 128)
+
+            desktop_classes = {"Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32"}
+            on_desktop = (
+                under == attached_hwnd
+                or root == attached_hwnd
+                or cls_under.value in desktop_classes
+                or cls_root.value in desktop_classes
+            )
+            if not on_desktop:
                 return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
 
             hmon = user32.MonitorFromWindow(attached_hwnd, MONITOR_DEFAULTTONEAREST)
@@ -340,14 +385,12 @@ class DesktopMouseBridge:
                 mw = user32.GetSystemMetrics(0)
                 mh = user32.GetSystemMetrics(1)
 
-            is_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
-            clicked = is_down and not self._was_down
-            self._was_down = is_down
-            near_arrow = (rx >= mw - 64) and (abs(ry - mh * 0.5) <= 64)
+            in_mon = (0 <= rx <= mw) and (0 <= ry <= mh)
+            near_arrow = in_mon and (mw - 84 <= rx <= mw) and (abs(ry - mh * 0.5) <= 72)
 
             return {
                 "on_desktop": True,
-                "clicked": clicked,
+                "clicked": clicked_edge and in_mon,
                 "x": rx,
                 "y": ry,
                 "near_arrow": near_arrow,
@@ -441,11 +484,11 @@ class WindowsWallpaperHost:
             cur_h = win_rect.bottom - win_rect.top
             if cur_w < w or cur_h < h:
                 try:
-                    user32.SetForegroundWindow(hwnd)
-                    time.sleep(0.06)
-                    user32.keybd_event(VK_F11, 0, 0, None)
-                    user32.keybd_event(VK_F11, 0, KEYEVENTF_KEYUP, None)
-                    time.sleep(0.32)
+                    if user32.SetForegroundWindow(hwnd):
+                        time.sleep(0.06)
+                        user32.keybd_event(VK_F11, 0, 0, None)
+                        user32.keybd_event(VK_F11, 0, KEYEVENTF_KEYUP, None)
+                        time.sleep(0.32)
                 except Exception:
                     pass
 
@@ -473,14 +516,49 @@ class WindowsWallpaperHost:
         return {"ok": True, "attached": True, "width": w, "height": h}
 
     def detach(self) -> dict:
-        if self.attached_hwnd:
+        hwnd = self.attached_hwnd or _find_window_by_title("Spotify Wallpaper Sync")
+        if hwnd and user32.IsWindow(hwnd):
             try:
-                user32.PostMessageW(self.attached_hwnd, WM_CLOSE, 0, 0)
+                user32.ShowWindow(hwnd, SW_HIDE)
+                user32.SetParent(hwnd, 0)
+                style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+                style = (style & ~WS_CHILD) | WS_POPUP | WS_SYSMENU
+                user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+                user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+
+                deadline = time.monotonic() + 0.5
+                while time.monotonic() < deadline and user32.IsWindow(hwnd):
+                    time.sleep(0.05)
+
+                if user32.IsWindow(hwnd):
+                    pid = wt.DWORD(0)
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if pid.value:
+                        hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid.value)
+                        if hproc:
+                            kernel32.TerminateProcess(hproc, 0)
+                            kernel32.CloseHandle(hproc)
             except Exception:
                 pass
+
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+        self._proc = None
         self.attached_hwnd = 0
         self.is_attached = False
+
+        # Repaint Progman / WorkerW and restore native Windows wallpaper
         try:
+            rdw_flags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW
+            progman = user32.FindWindowW("Progman", "Program Manager") or user32.FindWindowW("Progman", None)
+            if progman:
+                user32.RedrawWindow(progman, None, 0, rdw_flags)
+                child_w = user32.FindWindowExW(progman, 0, "WorkerW", None)
+                if child_w:
+                    user32.RedrawWindow(child_w, None, 0, rdw_flags)
             user32.SystemParametersInfoW(0x0014, 0, None, 0x02)
         except Exception:
             pass

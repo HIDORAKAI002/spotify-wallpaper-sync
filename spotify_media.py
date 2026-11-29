@@ -136,7 +136,7 @@ class SpotifyMediaTracker:
             return self.snapshot()
         try:
             if self._manager is None:
-                self._manager = await asyncio.wait_for(MediaManager.request_async(), timeout=2.0)
+                self._manager = await asyncio.wait_for(MediaManager.request_async(), timeout=1.2)
 
             sessions = self._manager.get_sessions()
             chosen = None
@@ -168,7 +168,7 @@ class SpotifyMediaTracker:
                 return self.snapshot()
             self._empty_polls = 0
 
-            props = await asyncio.wait_for(chosen.try_get_media_properties_async(), timeout=1.5)
+            props = await asyncio.wait_for(chosen.try_get_media_properties_async(), timeout=1.0)
             pb = chosen.get_playback_info()
             tl = chosen.get_timeline_properties()
 
@@ -211,9 +211,9 @@ class SpotifyMediaTracker:
 
             if self.track_id and self.track_id != self._palette_track_id:
                 pal = await self._read_thumbnail_palette(props)
+                self._palette_track_id = self.track_id
                 if pal is not None:
                     self.palette = pal
-                    self._palette_track_id = self.track_id
                 elif track_changed:
                     self.palette = dict(DEFAULT_PALETTE)
 
@@ -229,12 +229,12 @@ class SpotifyMediaTracker:
         stream = None
         reader = None
         try:
-            stream = await asyncio.wait_for(props.thumbnail.open_read_async(), timeout=1.5)
+            stream = await asyncio.wait_for(props.thumbnail.open_read_async(), timeout=1.0)
             size = int(getattr(stream, "size", 0) or 0)
             if size <= 0 or size > 8_000_000:
                 return None
             reader = DataReader(stream.get_input_stream_at(0))
-            loaded = await asyncio.wait_for(reader.load_async(size), timeout=1.5)
+            loaded = await asyncio.wait_for(reader.load_async(size), timeout=1.0)
             if loaded <= 0:
                 return None
             buf = bytearray(loaded)

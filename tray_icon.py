@@ -47,7 +47,7 @@ class WallpaperTray:
             pystray.MenuItem("Set as Live Wallpaper", lambda _i, _m: self._run_async(self._on_wallpaper)),
             pystray.MenuItem("Detach & Restore Desktop", lambda _i, _m: self._run_async(self._on_detach)),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit & Restore Desktop", lambda _i, _m: self._quit()),
+            pystray.MenuItem("Quit & Restore Desktop", lambda _i, _m: self._run_async(self._quit)),
         )
         self._icon = pystray.Icon("SpotifyWallpaperSync", _build_tray_image(), "Spotify Wallpaper Sync", menu)
         self._thread = threading.Thread(target=self._icon.run, daemon=True)
@@ -57,11 +57,11 @@ class WallpaperTray:
         threading.Thread(target=fn, daemon=True).start()
 
     def _quit(self):
+        self.stop()
         try:
             self._on_quit()
-        finally:
-            self.stop()
-            os._exit(0)
+        except Exception:
+            pass
 
     def stop(self):
         if self._icon is not None:

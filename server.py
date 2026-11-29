@@ -57,6 +57,9 @@ class WallpaperSyncServer:
         self.auto_pause_fullscreen: bool = True
         self.paused_for_fullscreen: bool = False
         self._lyrics_task: asyncio.Task | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._last_near_arrow: bool = False
         self._load_settings()
 
     def _load_settings(self):
@@ -158,7 +161,7 @@ class WallpaperSyncServer:
                         else False
                     )
                     try:
-                        snap = await asyncio.wait_for(self.media.poll(), timeout=3.0)
+                        snap = await asyncio.wait_for(self.media.poll(), timeout=3.5)
                     except asyncio.TimeoutError:
                         snap = self.media.snapshot()
                     tid = snap.get("track_id", "")
@@ -167,11 +170,13 @@ class WallpaperSyncServer:
                         self.current_lyrics = {"status": "idle", "lines": [], "words": []}
                         if self._lyrics_task and not self._lyrics_task.done():
                             self._lyrics_task.cancel()
-                        await self.broadcast({"type": "lyrics", "track_id": "", "data": self.current_lyrics})
+                        if not self.demo_mode:
+                            await self.broadcast({"type": "lyrics", "track_id": "", "data": self.current_lyrics})
                     elif tid and tid != self.current_track_id:
                         self.current_track_id = tid
                         self.current_lyrics = {"status": "loading", "lines": [], "words": []}
-                        await self.broadcast({"type": "lyrics", "track_id": tid, "data": self.current_lyrics})
+                        if not self.demo_mode:
+                            await self.broadcast({"type": "lyrics", "track_id": tid, "data": self.current_lyrics})
                         if self._lyrics_task and not self._lyrics_task.done():
                             self._lyrics_task.cancel()
                         self._lyrics_task = asyncio.create_task(self._fetch_and_broadcast_lyrics(tid, snap))
@@ -179,8 +184,13 @@ class WallpaperSyncServer:
                 if self.ws_clients:
                     if self.host.is_attached and not self.paused_for_fullscreen:
                         mouse = self.mouse_bridge.poll(self.host.attached_hwnd)
-                        if mouse["on_desktop"] and (mouse["clicked"] or mouse["near_arrow"]):
+                        near = bool(mouse["on_desktop"] and mouse["near_arrow"])
+                        if (mouse["on_desktop"] and mouse["clicked"]) or near or self._last_near_arrow:
                             await self.broadcast({"type": "desktop_mouse", "data": mouse})
+                        self._last_near_arrow = near
+                    elif self._last_near_arrow:
+                        self._last_near_arrow = False
+                        await self.broadcast({"type": "desktop_mouse", "data": {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}})
                     await self.broadcast({"type": "tick", "data": self._active_payload()})
                 await asyncio.sleep(0.45 if self.paused_for_fullscreen else 0.033)  # ~30 FPS (throttled when paused)
             except asyncio.CancelledError:
@@ -195,7 +205,8 @@ class WallpaperSyncServer:
             )
             if tid == self.current_track_id:
                 self.current_lyrics = fetched
-                await self.broadcast({"type": "lyrics", "track_id": tid, "data": fetched})
+                if not self.demo_mode:
+                    await self.broadcast({"type": "lyrics", "track_id": tid, "data": fetched})
         except asyncio.CancelledError:
             pass
 
@@ -300,27 +311,25 @@ async def api_state(_req):
 
 
 async def api_shutdown(_req):
-    app_state.host.detach()
-    app_state.audio.stop()
-    tray = _req.app.get("tray")
-    if tray:
-        tray.stop()
-
-    async def _delayed_exit():
-        await asyncio.sleep(0.08)
-        os._exit(0)
-
-    asyncio.create_task(_delayed_exit())
+    if app_state._stop_event is not None:
+        app_state._stop_event.set()
     return web.json_response({"ok": True})
 
 
 async def on_startup(app):
+    app_state._loop = asyncio.get_running_loop()
     app_state.audio.start()
     app["loop_task"] = asyncio.create_task(app_state.media_and_telemetry_loop())
 
     def _quit_all():
         app_state.audio.stop()
         app_state.host.detach()
+        if app_state._loop and app_state._stop_event:
+            app_state._loop.call_soon_threadsafe(app_state._stop_event.set)
+        # Fallback watchdog if event loop takes > 2s to wind down
+        t = threading.Timer(2.0, lambda: os._exit(0))
+        t.daemon = True
+        t.start()
 
     tray = WallpaperTray(
         on_preview=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
@@ -398,6 +407,24 @@ def _stop_existing_instance():
         pass
 
 
+async def _serve(url: str, wallpaper_arg: bool, no_window: bool):
+    app_state._stop_event = asyncio.Event()
+    runner = web.AppRunner(create_app())
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", PORT)
+    await site.start()
+
+    if not no_window:
+        t = threading.Timer(0.9, app_state.host.launch_window, args=(url, wallpaper_arg))
+        t.daemon = True
+        t.start()
+
+    try:
+        await app_state._stop_event.wait()
+    finally:
+        await runner.cleanup()
+
+
 if __name__ == "__main__":
     wallpaper_arg = "--wallpaper" in sys.argv
     no_window = "--no-window" in sys.argv
@@ -405,10 +432,8 @@ if __name__ == "__main__":
 
     _stop_existing_instance()
 
-    if not no_window:
-        t = threading.Timer(0.9, app_state.host.launch_window, args=(url, wallpaper_arg))
-        t.daemon = True
-        t.start()
-
     print(f"Spotify Wallpaper Sync running at {url}")
-    web.run_app(create_app(), host="127.0.0.1", port=PORT, print=None)
+    try:
+        asyncio.run(_serve(url, wallpaper_arg, no_window))
+    except KeyboardInterrupt:
+        pass
