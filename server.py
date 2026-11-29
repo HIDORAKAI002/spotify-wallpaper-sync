@@ -156,7 +156,10 @@ class WallpaperSyncServer:
                         if self.auto_pause_fullscreen
                         else False
                     )
-                    snap = await self.media.poll()
+                    try:
+                        snap = await asyncio.wait_for(self.media.poll(), timeout=3.0)
+                    except asyncio.TimeoutError:
+                        snap = self.media.snapshot()
                     tid = snap.get("track_id", "")
                     if not tid and self.current_track_id:
                         self.current_track_id = ""
