@@ -141,6 +141,7 @@ class WallpaperSyncServer:
         return {
             "track": track,
             "lyrics_status": lyr_status,
+            "lyrics_track_id": "demo::fox" if self.demo_mode else self.current_track_id,
             "sync_offset_ms": self.sync_offset_ms,
             "demo_mode": self.demo_mode,
             "wallpaper_attached": self.host.is_attached,
@@ -281,6 +282,10 @@ async def ws_handler(req):
                     app_state.display_mode = m
                     app_state._save_settings()
                     await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "get_lyrics":
+                lyr_now = app_state.demo_lyrics if app_state.demo_mode else app_state.current_lyrics
+                tid_now = "demo::fox" if app_state.demo_mode else app_state.current_track_id
+                await ws.send_str(json.dumps({"type": "lyrics", "track_id": tid_now, "data": lyr_now}))
             elif act == "set_auto_pause":
                 app_state.auto_pause_fullscreen = bool(data.get("enabled", True))
                 if not app_state.auto_pause_fullscreen:

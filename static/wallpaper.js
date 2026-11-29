@@ -23,6 +23,8 @@ resize();
 let ws = null;
 let displayMode = "word"; // "word" | "line"
 let lyricsData = { status: "idle", lines: [], words: [] };
+let lyricsTrackId = "";
+let lastLyricsPullAt = 0;
 let trackState = { title: "", artist: "", is_playing: false, position_sec: 0, duration_sec: 0 };
 let audioState = { bass: 0, mids: 0, highs: 0, energy: 0, tone: 0.5, beat: false, beat_strength: 0 };
 let syncOffsetMs = 0;
@@ -139,7 +141,7 @@ function scheduleUpcomingLyrics(songTime) {
     const id = displayMode === "word" ? item.id : `line-${item.idx}`;
     if (scheduledIds.has(id)) continue;
 
-    if (item.start - leadTime <= songTime && item.start >= songTime - 0.30) {
+    if (item.start - leadTime <= songTime && item.start >= songTime - 0.55) {
       scheduledIds.add(id);
       const pos = pickCleanPosition(lastPivot.x, lastPivot.y + pOff);
       const pivotX = pos.x;
@@ -418,6 +420,7 @@ function connectWS() {
     const msg = JSON.parse(ev.data);
     if (msg.type === "lyrics") {
       lyricsData = msg.data || { status: "idle", lines: [], words: [] };
+      lyricsTrackId = msg.track_id || "";
       resetVisualTimeline();
     } else if (msg.type === "desktop_mouse") {
       const dm = msg.data || {};
@@ -493,14 +496,32 @@ function connectWS() {
         albumPalette = tr.palette;
       }
       applyThemeUI();
-      if (tr.track_id !== lastTrackId) {
+      const trackChanged = tr.track_id !== lastTrackId;
+      if (trackChanged) {
         lastTrackId = tr.track_id || "";
         resetVisualTimeline();
       }
+
+      if (
+        (d.lyrics_status === "synced" || d.lyrics_status === "estimated") &&
+        d.lyrics_track_id &&
+        d.lyrics_track_id !== lyricsTrackId &&
+        performance.now() - lastLyricsPullAt > 800
+      ) {
+        lastLyricsPullAt = performance.now();
+        sendWS({ action: "get_lyrics" });
+      }
+
+      const prevPlaying = trackState.is_playing;
       trackState = tr;
 
       const curEst = getCurrentSongTime() - syncOffsetMs / 1000;
-      if (!tr.is_playing || Math.abs((tr.position_sec || 0) - curEst) > 0.35) {
+      if (
+        trackChanged ||
+        !tr.is_playing ||
+        (tr.is_playing && !prevPlaying) ||
+        Math.abs((tr.position_sec || 0) - curEst) > 0.55
+      ) {
         anchorPos = tr.position_sec || 0;
         anchorWall = performance.now() / 1000;
       }

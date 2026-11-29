@@ -113,6 +113,7 @@ class SpotifyMediaTracker:
         self._empty_polls: int = 0
         self.palette: dict = dict(DEFAULT_PALETTE)
         self._palette_track_id: str = ""
+        self._palette_task: Optional[asyncio.Task] = None
 
     @property
     def track_id(self) -> str:
@@ -138,14 +139,35 @@ class SpotifyMediaTracker:
             if self._manager is None:
                 self._manager = await asyncio.wait_for(MediaManager.request_async(), timeout=1.2)
 
-            sessions = self._manager.get_sessions()
+            sessions = list(self._manager.get_sessions() or [])
             chosen = None
 
-            # Prioritize Spotify (Desktop or Web) if present
-            if sessions:
+            # 1. Prefer an actively PLAYING Spotify session
+            for s in sessions:
+                app_id = (s.source_app_user_model_id or "").lower()
+                pb_s = s.get_playback_info()
+                if "spotify" in app_id and pb_s and pb_s.playback_status == PlaybackStatus.PLAYING:
+                    chosen = s
+                    break
+
+            # 2. Otherwise prefer the current session if it's PLAYING, or any PLAYING session
+            if chosen is None:
+                cur = self._manager.get_current_session()
+                if cur is not None:
+                    pb_c = cur.get_playback_info()
+                    if pb_c and pb_c.playback_status == PlaybackStatus.PLAYING:
+                        chosen = cur
+            if chosen is None:
                 for s in sessions:
-                    app_id = (s.source_app_user_model_id or "").lower()
-                    if "spotify" in app_id:
+                    pb_s = s.get_playback_info()
+                    if pb_s and pb_s.playback_status == PlaybackStatus.PLAYING:
+                        chosen = s
+                        break
+
+            # 3. Fallback to paused Spotify or current session
+            if chosen is None:
+                for s in sessions:
+                    if "spotify" in (s.source_app_user_model_id or "").lower():
                         chosen = s
                         break
             if chosen is None:
@@ -190,38 +212,49 @@ class SpotifyMediaTracker:
                     lut = tl.last_updated_time
                     now_utc = datetime.datetime.now(datetime.timezone.utc)
                     delta = (now_utc - lut).total_seconds()
-                    if 0.0 <= delta < 600.0:
+                    if 0.0 <= delta < 15.0:
                         adjusted_pos = raw_pos + delta
                 except Exception:
                     pass
 
             track_changed = (new_title != self.title) or (new_artist != self.artist)
             was_playing = self.is_playing
+            cur_est = self.position_sec
+
             self.title = new_title
             self.artist = new_artist
             self.album = new_album
             self.duration_sec = max(0.0, dur)
             self.is_playing = playing
 
-            # Only snap anchor if track changed, paused, resumed, or drifted > 0.45s
-            cur_est = self.position_sec
-            if track_changed or not playing or (playing and not was_playing) or abs(adjusted_pos - cur_est) > 0.45:
+            # Snap anchor on track change, pause/resume, or seek/drift > 0.65s
+            if track_changed or not playing or (playing and not was_playing) or abs(adjusted_pos - cur_est) > 0.65:
                 self._anchor_pos_sec = max(0.0, adjusted_pos)
                 self._anchor_wall_ts = now_mono
 
             if self.track_id and self.track_id != self._palette_track_id:
-                pal = await self._read_thumbnail_palette(props)
                 self._palette_track_id = self.track_id
-                if pal is not None:
-                    self.palette = pal
-                elif track_changed:
+                if track_changed:
                     self.palette = dict(DEFAULT_PALETTE)
+                if self._palette_task and not self._palette_task.done():
+                    self._palette_task.cancel()
+                self._palette_task = asyncio.create_task(self._update_palette_bg(self.track_id, props))
 
             self.last_error = None
         except Exception as e:
             self.last_error = str(e)
             self._manager = None
         return self.snapshot()
+
+    async def _update_palette_bg(self, tid: str, props):
+        try:
+            pal = await self._read_thumbnail_palette(props)
+            if pal is not None and tid == self.track_id:
+                self.palette = pal
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
 
     async def _read_thumbnail_palette(self, props) -> Optional[dict]:
         if not props or not getattr(props, "thumbnail", None) or DataReader is None:
