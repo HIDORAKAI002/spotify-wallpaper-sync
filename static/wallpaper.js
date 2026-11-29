@@ -194,29 +194,27 @@ function easeOutCubic(t) {
   return t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
 }
 
-// Pure tiny 4-point star at the head of the straight shooting star (no shadowBlur for locked 60 FPS)
+// Pure tiny 4-point star at the head of the straight shooting star (zero shadowBlur for locked 60 FPS)
 function drawStarPoint(x, y, radius, alpha, rgb = [255, 255, 255]) {
   const a = Math.max(0, Math.min(1, alpha));
+  if (a <= 0.01) return;
+  const drawDiamond = (r) => {
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, r);
+    ctx.quadraticCurveTo(0, 0, -r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -r);
+    ctx.closePath();
+    ctx.fill();
+  };
   ctx.save();
   ctx.translate(x, y);
-
-  // Soft outer halo (fast fill, zero shadowBlur)
-  ctx.globalAlpha = a * 0.28;
   ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-  ctx.beginPath();
-  ctx.arc(0, 0, radius * 1.45, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Crisp 4-point star core
+  ctx.globalAlpha = a * 0.24;
+  drawDiamond(radius * 1.9);
   ctx.globalAlpha = a;
-  ctx.beginPath();
-  ctx.moveTo(0, -radius);
-  ctx.quadraticCurveTo(0, 0, radius, 0);
-  ctx.quadraticCurveTo(0, 0, 0, radius);
-  ctx.quadraticCurveTo(0, 0, -radius, 0);
-  ctx.quadraticCurveTo(0, 0, 0, -radius);
-  ctx.closePath();
-  ctx.fill();
+  drawDiamond(radius);
   ctx.restore();
 }
 
@@ -325,7 +323,7 @@ function render() {
     if (p < 0) continue;
 
     if (p <= 1.0) {
-      // Smooth visible flight
+      // Smooth visible flight (layered glow stroke instead of slow shadowBlur)
       const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
       const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
       const hx = st.x0 + (st.x1 - st.x0) * headP;
@@ -334,22 +332,20 @@ function render() {
       const ty = st.y0 + (st.y1 - st.y0) * tailP;
 
       ctx.save();
+      ctx.lineCap = "round";
       const grad = ctx.createLinearGradient(tx, ty, hx, hy);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
 
-      ctx.lineCap = "round";
       ctx.strokeStyle = grad;
-      // Fast outer glow pass (replaces expensive shadowBlur)
       ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 4.2 * starScale;
+      ctx.lineWidth = 3.8 * starScale;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(hx, hy);
       ctx.stroke();
 
-      // Crisp core beam
       ctx.globalAlpha = 1.0;
       ctx.lineWidth = 1.5 * starScale;
       ctx.beginPath();
@@ -360,28 +356,20 @@ function render() {
 
       drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
     } else {
-      // Lingering fading trail of light after arrival (continues smoothly from 0.42 -> 0.96)
+      // Lingering fading trail of light after arrival
       const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
       const shrink = 0.42 + (1 - decay) * 0.54;
       const tx = st.x0 + (st.x1 - st.x0) * shrink;
       const ty = st.y0 + (st.y1 - st.y0) * shrink;
 
       ctx.save();
+      ctx.lineCap = "round";
       const grad = ctx.createLinearGradient(tx, ty, st.x1, st.y1);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
 
-      ctx.lineCap = "round";
       ctx.strokeStyle = grad;
-      ctx.globalAlpha = 0.2 * decay;
-      ctx.lineWidth = 3.6 * starScale;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(st.x1, st.y1);
-      ctx.stroke();
-
-      ctx.globalAlpha = 1.0;
       ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
@@ -395,7 +383,7 @@ function render() {
     }
   }
 
-  // 3. Speed-Ramp Editorial Typography
+  // 3. Smooth Fade-In & Fade-Out Editorial Typography
   const fontSize = getFontSize();
   const beatBreath = theme.useGlow ? (audioState.beat_strength || 0) * 0.035 : 0;
   for (let i = activeNodes.length - 1; i >= 0; i--) {
@@ -409,13 +397,11 @@ function render() {
       continue;
     }
 
-    // Smooth fade-in (0.16s) + smooth fade-out (0.75s) with gentle settle
-    const ramp = easeOutCubic(Math.min(1, age / 0.16));
-    const scale = 0.86 + 0.14 * ramp + beatBreath;
-    const offsetY = (1 - ramp) * 8;
-    const fadeIn = easeOutCubic(Math.min(1, age / 0.16));
-    const fadeOut = easeOutCubic(Math.min(1, rem / 0.75));
+    const fadeIn = easeOutCubic(Math.min(1, age / 0.22));
+    const fadeOut = Math.pow(Math.min(1, rem / 0.75), 1.4);
     const alpha = fadeIn * fadeOut;
+    const scale = 0.92 + 0.08 * fadeIn + beatBreath;
+    const offsetY = (1 - fadeIn) * 8;
 
     ctx.save();
     ctx.translate(n.x, n.y + offsetY);
@@ -424,7 +410,7 @@ function render() {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (theme.useGlow) {
-      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha * (0.14 + (audioState.energy || 0) * 0.12)})`;
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.18})`;
       ctx.fillText(n.text, 0, 1.5);
     }
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
@@ -553,8 +539,8 @@ function connectWS() {
       ) {
         anchorPos = tr.position_sec || 0;
         anchorWall = performance.now() / 1000;
-      } else if (Math.abs(diff) > 0.08) {
-        anchorPos += diff * 0.22;
+      } else if (Math.abs(diff) > 0.03) {
+        anchorPos += diff * 0.25;
       }
 
       $("npTitle").textContent = tr.title || "Waiting for Spotify...";
