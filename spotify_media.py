@@ -111,6 +111,8 @@ class SpotifyMediaTracker:
         self.last_error: Optional[str] = None
         self._manager = None
         self._empty_polls: int = 0
+        self._last_raw_pos: float = -1.0
+        self._last_lut_ts: float = 0.0
         self.palette: dict = dict(DEFAULT_PALETTE)
         self._palette_track_id: str = ""
         self._palette_task: Optional[asyncio.Task] = None
@@ -207,17 +209,25 @@ class SpotifyMediaTracker:
             # Compensate for time elapsed since Windows recorded timeline.last_updated_time
             now_mono = time.monotonic()
             adjusted_pos = raw_pos
-            if playing and tl and tl.last_updated_time:
+            lut_ts = 0.0
+            if tl and tl.last_updated_time:
                 try:
                     lut = tl.last_updated_time
-                    now_utc = datetime.datetime.now(datetime.timezone.utc)
-                    delta = (now_utc - lut).total_seconds()
-                    if 0.0 <= delta < 15.0:
-                        adjusted_pos = raw_pos + delta
+                    lut_ts = lut.timestamp()
+                    if playing:
+                        now_utc = datetime.datetime.now(datetime.timezone.utc)
+                        delta = (now_utc - lut).total_seconds()
+                        max_delta = max(600.0, dur + 30.0)
+                        if 0.0 <= delta < max_delta:
+                            adjusted_pos = raw_pos + delta
                 except Exception:
                     pass
 
             track_changed = (new_title != self.title) or (new_artist != self.artist)
+            tl_updated = (abs(raw_pos - self._last_raw_pos) > 0.05) or (abs(lut_ts - self._last_lut_ts) > 0.05)
+            self._last_raw_pos = raw_pos
+            self._last_lut_ts = lut_ts
+
             was_playing = self.is_playing
             cur_est = self.position_sec
 
@@ -227,8 +237,8 @@ class SpotifyMediaTracker:
             self.duration_sec = max(0.0, dur)
             self.is_playing = playing
 
-            # Snap anchor on track change, pause/resume, or seek/drift > 0.65s
-            if track_changed or not playing or (playing and not was_playing) or abs(adjusted_pos - cur_est) > 0.65:
+            # Snap anchor on track change, pause/resume, or a real GSMTC timeline update with >0.55s drift
+            if track_changed or not playing or (playing and not was_playing) or (tl_updated and abs(adjusted_pos - cur_est) > 0.55):
                 self._anchor_pos_sec = max(0.0, adjusted_pos)
                 self._anchor_wall_ts = now_mono
 
