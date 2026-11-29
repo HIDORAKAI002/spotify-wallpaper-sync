@@ -46,6 +46,13 @@ user32.SetForegroundWindow.restype = wt.BOOL
 user32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wt.DWORD, ctypes.c_void_p]
 user32.keybd_event.restype = None
 
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+user32.GetCursorPos.restype = wt.BOOL
+
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+
+VK_LBUTTON = 0x01
 VK_F11 = 0x7A
 KEYEVENTF_KEYUP = 0x0002
 
@@ -293,6 +300,60 @@ def is_fullscreen_app_active(own_hwnd: int = 0) -> bool:
         )
     except Exception:
         return False
+
+
+class DesktopMouseBridge:
+    """Forwards desktop clicks/hover to the WorkerW-parented wallpaper UI."""
+
+    def __init__(self):
+        self._was_down = False
+
+    def poll(self, attached_hwnd: int) -> dict:
+        if not attached_hwnd:
+            self._was_down = False
+            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+        try:
+            fg = user32.GetForegroundWindow()
+            cls_buf = ctypes.create_unicode_buffer(128)
+            if fg:
+                user32.GetClassNameW(fg, cls_buf, 128)
+            on_desktop = cls_buf.value in {"Progman", "WorkerW"}
+            if not on_desktop:
+                self._was_down = False
+                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+
+            pt = wt.POINT()
+            if not user32.GetCursorPos(ctypes.byref(pt)):
+                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+
+            hmon = user32.MonitorFromWindow(attached_hwnd, MONITOR_DEFAULTTONEAREST)
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                mon = mi.rcMonitor
+                rx = pt.x - mon.left
+                ry = pt.y - mon.top
+                mw = mon.right - mon.left
+                mh = mon.bottom - mon.top
+            else:
+                rx, ry = pt.x, pt.y
+                mw = user32.GetSystemMetrics(0)
+                mh = user32.GetSystemMetrics(1)
+
+            is_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+            clicked = is_down and not self._was_down
+            self._was_down = is_down
+            near_arrow = (rx >= mw - 64) and (abs(ry - mh * 0.5) <= 64)
+
+            return {
+                "on_desktop": True,
+                "clicked": clicked,
+                "x": rx,
+                "y": ry,
+                "near_arrow": near_arrow,
+            }
+        except Exception:
+            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
 
 
 class WindowsWallpaperHost:

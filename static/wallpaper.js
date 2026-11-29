@@ -419,6 +419,34 @@ function connectWS() {
     if (msg.type === "lyrics") {
       lyricsData = msg.data || { status: "idle", lines: [], words: [] };
       resetVisualTimeline();
+    } else if (msg.type === "desktop_mouse") {
+      const dm = msg.data || {};
+      const scale = window.devicePixelRatio || 1;
+      const cx = dm.x / scale;
+      const cy = dm.y / scale;
+      const arrowBtn = $("asciiArrowBtn");
+      const overArrow = cx >= W - 54 && Math.abs(cy - H * 0.5) <= 54;
+      if (arrowBtn) arrowBtn.classList.toggle("hover-active", overArrow);
+
+      if (dm.clicked) {
+        const el = document.elementFromPoint(cx, cy);
+        if (el) {
+          if (el.id === "sdStarRange") {
+            const rect = el.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (cx - rect.left) / Math.max(1, rect.width)));
+            const val = (0.5 + ratio * 2.0).toFixed(1);
+            el.value = val;
+            el.oninput({ target: el });
+          } else {
+            const target = el.closest("#asciiArrowBtn, #settingsDrawer button, #settingsDrawer label, #controlDock button");
+            if (target) {
+              target.click();
+            } else if ($("settingsDrawer").classList.contains("open") && !el.closest("#settingsDrawer")) {
+              toggleSettingsDrawer(false);
+            }
+          }
+        }
+      }
     } else if (msg.type === "tick") {
       const d = msg.data;
       audioState = d.audio || audioState;

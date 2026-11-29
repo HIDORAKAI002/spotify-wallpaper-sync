@@ -12,7 +12,7 @@ from aiohttp import web
 from spotify_media import SpotifyMediaTracker
 from lyrics_engine import LyricsEngine, build_demo_lyrics
 from audio_analyzer import AudioToneAnalyzer
-from wallpaper_host import WindowsWallpaperHost, is_fullscreen_app_active
+from wallpaper_host import WindowsWallpaperHost, DesktopMouseBridge, is_fullscreen_app_active
 from tray_icon import WallpaperTray
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -42,6 +42,7 @@ class WallpaperSyncServer:
         self.lyrics = LyricsEngine()
         self.audio = AudioToneAnalyzer()
         self.host = WindowsWallpaperHost()
+        self.mouse_bridge = DesktopMouseBridge()
         self.ws_clients: set[web.WebSocketResponse] = set()
 
         self.current_track_id: str = ""
@@ -176,6 +177,10 @@ class WallpaperSyncServer:
                         self._lyrics_task = asyncio.create_task(self._fetch_and_broadcast_lyrics(tid, snap))
 
                 if self.ws_clients:
+                    if self.host.is_attached and not self.paused_for_fullscreen:
+                        mouse = self.mouse_bridge.poll(self.host.attached_hwnd)
+                        if mouse["on_desktop"] and (mouse["clicked"] or mouse["near_arrow"]):
+                            await self.broadcast({"type": "desktop_mouse", "data": mouse})
                     await self.broadcast({"type": "tick", "data": self._active_payload()})
                 await asyncio.sleep(0.45 if self.paused_for_fullscreen else 0.033)  # ~30 FPS (throttled when paused)
             except asyncio.CancelledError:

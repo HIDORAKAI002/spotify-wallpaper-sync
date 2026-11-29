@@ -206,6 +206,7 @@ html, body {
 }
 
 .ascii-arrow-btn:hover,
+.ascii-arrow-btn.hover-active,
 .ascii-arrow-btn.active {
   opacity: 0.95;
   transform: translateY(-50%) translateX(-2px);
