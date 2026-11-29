@@ -159,7 +159,8 @@ class WallpaperSyncServer:
         while True:
             try:
                 now = time.monotonic()
-                if now - last_media_poll >= 0.45:
+                poll_interval = 0.45 if self.paused_for_fullscreen else 0.12
+                if now - last_media_poll >= poll_interval:
                     last_media_poll = now
                     self.paused_for_fullscreen = (
                         is_fullscreen_app_active(self.host.attached_hwnd, self.host.own_pids)

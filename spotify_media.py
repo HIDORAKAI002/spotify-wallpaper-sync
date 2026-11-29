@@ -218,8 +218,8 @@ class SpotifyMediaTracker:
                         now_utc = datetime.datetime.now(datetime.timezone.utc)
                         delta = (now_utc - lut).total_seconds()
                         max_delta = max(600.0, dur + 30.0)
-                        if 0.0 <= delta < max_delta:
-                            adjusted_pos = raw_pos + delta
+                        if -0.5 <= delta < max_delta:
+                            adjusted_pos = raw_pos + max(0.0, delta)
                 except Exception:
                     pass
 
@@ -237,9 +237,13 @@ class SpotifyMediaTracker:
             self.duration_sec = max(0.0, dur)
             self.is_playing = playing
 
-            # Snap anchor on track change, pause/resume, or a real GSMTC timeline update with >0.55s drift
-            if track_changed or not playing or (playing and not was_playing) or (tl_updated and abs(adjusted_pos - cur_est) > 0.55):
+            # Snap anchor on track change, pause/resume, or a real GSMTC timeline update with >0.15s drift
+            diff = adjusted_pos - cur_est
+            if track_changed or not playing or (playing and not was_playing) or (tl_updated and abs(diff) > 0.15):
                 self._anchor_pos_sec = max(0.0, adjusted_pos)
+                self._anchor_wall_ts = now_mono
+            elif tl_updated and abs(diff) > 0.04:
+                self._anchor_pos_sec = max(0.0, cur_est + diff * 0.3)
                 self._anchor_wall_ts = now_mono
 
             if self.track_id and self.track_id != self._palette_track_id:

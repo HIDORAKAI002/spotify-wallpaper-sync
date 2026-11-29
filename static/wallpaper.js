@@ -141,7 +141,7 @@ function scheduleUpcomingLyrics(songTime) {
     const id = displayMode === "word" ? item.id : `line-${item.idx}`;
     if (scheduledIds.has(id)) continue;
 
-    if (item.start - leadTime <= songTime && item.start >= songTime - 0.55) {
+    if (item.start - leadTime <= songTime && item.start >= songTime - 1.2) {
       scheduledIds.add(id);
       const pos = pickCleanPosition(lastPivot.x, lastPivot.y + pOff);
       const pivotX = pos.x;
@@ -378,12 +378,12 @@ function render() {
       continue;
     }
 
-    // Speed-ramp pop-in: fast snap from 0.84 -> 1.00 with subtle vertical settle
-    const ramp = easeOutExpo(Math.min(1, age / 0.26));
-    const scale = 0.84 + 0.16 * ramp + beatBreath;
-    const offsetY = (1 - ramp) * 10;
+    // Instant crisp entrance at arriveAt with snappy 0.12s settle
+    const ramp = easeOutExpo(Math.min(1, age / 0.12));
+    const scale = 0.88 + 0.12 * ramp + beatBreath;
+    const offsetY = (1 - ramp) * 8;
     const fadeOut = Math.min(1, rem / 0.65);
-    const alpha = Math.min(1, age / 0.08) * fadeOut;
+    const alpha = Math.min(1, 0.78 + age / 0.02) * fadeOut;
 
     ctx.save();
     ctx.translate(n.x, n.y + offsetY);
@@ -516,14 +516,17 @@ function connectWS() {
       trackState = tr;
 
       const curEst = getCurrentSongTime() - syncOffsetMs / 1000;
+      const diff = (tr.position_sec || 0) - curEst;
       if (
         trackChanged ||
         !tr.is_playing ||
         (tr.is_playing && !prevPlaying) ||
-        Math.abs((tr.position_sec || 0) - curEst) > 0.55
+        Math.abs(diff) > 0.15
       ) {
         anchorPos = tr.position_sec || 0;
         anchorWall = performance.now() / 1000;
+      } else if (Math.abs(diff) > 0.03) {
+        anchorPos += diff * 0.25;
       }
 
       $("npTitle").textContent = tr.title || "Waiting for Spotify...";

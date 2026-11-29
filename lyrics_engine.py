@@ -12,6 +12,7 @@ if getattr(sys, "frozen", False):
 else:
     DATA_DIR = Path(__file__).resolve().parent
 CACHE_PATH = DATA_DIR / "lyrics_cache.json"
+CACHE_VERSION = 2
 
 LINE_TAG_RE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 WORD_TAG_RE = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)")
@@ -53,9 +54,9 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
 
     for idx, (start_t, body) in enumerate(raw_lines):
         next_t = raw_lines[idx + 1][0] if idx + 1 < len(raw_lines) else (max(duration_sec, start_t + 4.0))
-        # Cap line active speaking duration so words don't stretch across long instrumental breaks
+        # Cap line active speaking duration so words match natural vocal cadence
         gap = max(0.4, next_t - start_t)
-        active_dur = min(gap * 0.88, max(1.4, len(body) * 0.085 + 0.6))
+        active_dur = min(gap * 0.82, max(0.9, len(body) * 0.055 + 0.25))
         end_t = start_t + active_dur
 
         # Check for enhanced word-level tags <mm:ss.xx>
@@ -143,7 +144,7 @@ class LyricsEngine:
         key = f"{artist.strip().lower()}::{title.strip().lower()}"
         if not title.strip():
             return {"status": "idle", "lines": [], "words": []}
-        if key in self._cache:
+        if key in self._cache and self._cache[key].get("v") == CACHE_VERSION:
             return self._cache[key]
 
         headers = {"User-Agent": "SpotifyWallpaperSync/1.0 (https://github.com/local)"}
@@ -191,7 +192,7 @@ class LyricsEngine:
 
         if synced_lrc:
             parsed = parse_lrc_to_events(synced_lrc, duration_sec=duration_sec or 210.0)
-            result = {"status": "synced", **parsed}
+            result = {"status": "synced", "v": CACHE_VERSION, **parsed}
             self._cache[key] = result
             self._save_cache()
             return result
@@ -206,7 +207,7 @@ class LyricsEngine:
                 for i, ln in enumerate(raw_lines)
             )
             parsed = parse_lrc_to_events(fake_lrc, duration_sec=dur)
-            result = {"status": "estimated", **parsed}
+            result = {"status": "estimated", "v": CACHE_VERSION, **parsed}
             self._cache[key] = result
             self._save_cache()
             return result
