@@ -194,15 +194,21 @@ function easeOutCubic(t) {
   return t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
 }
 
-// Pure tiny 4-point star at the head of the straight shooting star
+// Pure tiny 4-point star at the head of the straight shooting star (no shadowBlur for locked 60 FPS)
 function drawStarPoint(x, y, radius, alpha, rgb = [255, 255, 255]) {
+  const a = Math.max(0, Math.min(1, alpha));
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-  ctx.shadowColor = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.9)`;
-  ctx.shadowBlur = 12;
 
+  // Soft outer halo (fast fill, zero shadowBlur)
+  ctx.globalAlpha = a * 0.28;
+  ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp 4-point star core
+  ctx.globalAlpha = a;
   ctx.beginPath();
   ctx.moveTo(0, -radius);
   ctx.quadraticCurveTo(0, 0, radius, 0);
@@ -333,11 +339,19 @@ function render() {
       grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
 
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.5 * starScale;
       ctx.lineCap = "round";
-      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, 0.85)`;
-      ctx.shadowBlur = 8 * starScale;
+      ctx.strokeStyle = grad;
+      // Fast outer glow pass (replaces expensive shadowBlur)
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 4.2 * starScale;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      // Crisp core beam
+      ctx.globalAlpha = 1.0;
+      ctx.lineWidth = 1.5 * starScale;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(hx, hy);
@@ -358,11 +372,17 @@ function render() {
       grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
 
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
       ctx.lineCap = "round";
-      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${0.85 * decay})`;
-      ctx.shadowBlur = 8 * starScale * decay;
+      ctx.strokeStyle = grad;
+      ctx.globalAlpha = 0.2 * decay;
+      ctx.lineWidth = 3.6 * starScale;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(st.x1, st.y1);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1.0;
+      ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(st.x1, st.y1);
@@ -389,12 +409,13 @@ function render() {
       continue;
     }
 
-    // Instant crisp entrance at arriveAt with snappy 0.12s settle
-    const ramp = easeOutExpo(Math.min(1, age / 0.12));
-    const scale = 0.88 + 0.12 * ramp + beatBreath;
+    // Smooth fade-in (0.16s) + smooth fade-out (0.75s) with gentle settle
+    const ramp = easeOutCubic(Math.min(1, age / 0.16));
+    const scale = 0.86 + 0.14 * ramp + beatBreath;
     const offsetY = (1 - ramp) * 8;
-    const fadeOut = Math.min(1, rem / 0.65);
-    const alpha = Math.min(1, 0.78 + age / 0.02) * fadeOut;
+    const fadeIn = easeOutCubic(Math.min(1, age / 0.16));
+    const fadeOut = easeOutCubic(Math.min(1, rem / 0.75));
+    const alpha = fadeIn * fadeOut;
 
     ctx.save();
     ctx.translate(n.x, n.y + offsetY);
@@ -403,8 +424,8 @@ function render() {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (theme.useGlow) {
-      ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${(0.42 + (audioState.energy || 0) * 0.35) * alpha})`;
-      ctx.shadowBlur = 14 + (audioState.beat_strength || 0) * 10;
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha * (0.14 + (audioState.energy || 0) * 0.12)})`;
+      ctx.fillText(n.text, 0, 1.5);
     }
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
     ctx.fillText(n.text, 0, 0);
@@ -532,8 +553,8 @@ function connectWS() {
       ) {
         anchorPos = tr.position_sec || 0;
         anchorWall = performance.now() / 1000;
-      } else if (Math.abs(diff) > 0.03) {
-        anchorPos += diff * 0.25;
+      } else if (Math.abs(diff) > 0.08) {
+        anchorPos += diff * 0.22;
       }
 
       $("npTitle").textContent = tr.title || "Waiting for Spotify...";
