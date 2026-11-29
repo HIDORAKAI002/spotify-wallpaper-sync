@@ -55,7 +55,7 @@ class WallpaperSyncServer:
         self.font_family: str = "cormorant"
         self.star_scale: float = 1.0
         self.display_mode: str = "word"
-        self.auto_pause_fullscreen: bool = True
+        self.auto_pause_fullscreen: bool = False
         self.paused_for_fullscreen: bool = False
         self._lyrics_task: asyncio.Task | None = None
         self._stop_event: asyncio.Event | None = None
@@ -159,14 +159,9 @@ class WallpaperSyncServer:
         while True:
             try:
                 now = time.monotonic()
-                poll_interval = 0.45 if self.paused_for_fullscreen else 0.12
-                if now - last_media_poll >= poll_interval:
+                if now - last_media_poll >= 0.12:
                     last_media_poll = now
-                    self.paused_for_fullscreen = (
-                        is_fullscreen_app_active(self.host.attached_hwnd, self.host.own_pids)
-                        if self.auto_pause_fullscreen
-                        else False
-                    )
+                    self.paused_for_fullscreen = False
                     try:
                         snap = await asyncio.wait_for(self.media.poll(), timeout=3.5)
                     except asyncio.TimeoutError:

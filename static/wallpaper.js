@@ -488,14 +488,10 @@ function connectWS() {
       }
       if (typeof d.auto_pause_fullscreen === "boolean") {
         autoPauseFullscreen = d.auto_pause_fullscreen;
-        $("sdAutoPause").checked = autoPauseFullscreen;
       }
-      const nextPaused = !!d.paused_for_fullscreen;
-      if (pausedForFullscreen && !nextPaused && rafId === null) {
-        pausedForFullscreen = false;
+      pausedForFullscreen = false;
+      if (rafId === null) {
         rafId = requestAnimationFrame(render);
-      } else {
-        pausedForFullscreen = nextPaused;
       }
 
       const tr = d.track || {};
@@ -663,11 +659,13 @@ $("sdStarRange").oninput = (e) => {
   sendWS({ action: "set_star_scale", star_scale: starScale });
 };
 
-$("sdAutoPause").onchange = (e) => {
-  autoPauseFullscreen = e.target.checked;
-  sendWS({ action: "set_auto_pause", enabled: autoPauseFullscreen });
-  showToast(autoPauseFullscreen ? "Fullscreen auto-pause ON" : "Fullscreen auto-pause OFF");
-};
+if ($("sdAutoPause")) {
+  $("sdAutoPause").onchange = (e) => {
+    autoPauseFullscreen = e.target.checked;
+    sendWS({ action: "set_auto_pause", enabled: autoPauseFullscreen });
+    showToast(autoPauseFullscreen ? "Fullscreen auto-pause ON" : "Fullscreen auto-pause OFF");
+  };
+}
 
 let hideTimer = null;
 function revealDock() {
