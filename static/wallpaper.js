@@ -53,6 +53,7 @@ let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireA
 let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
 let scheduledIds = new Set();
 let lastPivot = { x: W * 0.5, y: H * 0.45 };
+let lastArriveAt = -1;
 let hasLastPivot = false;
 let lastTrackId = "";
 let lastClockPos = 0;
@@ -122,6 +123,7 @@ function resetVisualTimeline() {
   shootingStars = [];
   scheduledIds.clear();
   hasLastPivot = false;
+  lastArriveAt = -1;
   lastPivot = { x: W * 0.5, y: H * 0.45 };
 }
 
@@ -134,7 +136,7 @@ function scheduleUpcomingLyrics(songTime) {
   const items = displayMode === "word" ? (lyricsData.words || []) : (lyricsData.lines || []);
   if (!items.length) return;
 
-  const leadTime = 0.34;
+  const leadTime = 0.18;
   const pOff = pivotOffsetY();
 
   for (const item of items) {
@@ -147,8 +149,12 @@ function scheduleUpcomingLyrics(songTime) {
       const pivotX = pos.x;
       const pivotY = pos.y - pOff;
 
-      const startAt = Math.min(songTime, item.start - 0.12);
-      const arriveAt = Math.max(startAt + 0.12, item.start);
+      const arriveAt = Math.max(songTime + 0.04, item.start);
+      let startAt = item.start - 0.16;
+      if (hasLastPivot && lastArriveAt > 0) {
+        startAt = Math.max(startAt, Math.min(arriveAt - 0.06, lastArriveAt + 0.02));
+      }
+      startAt = Math.min(startAt, songTime);
 
       if (hasLastPivot) {
         shootingStars.push({
@@ -173,6 +179,7 @@ function scheduleUpcomingLyrics(songTime) {
       });
 
       lastPivot = { x: pivotX, y: pivotY };
+      lastArriveAt = arriveAt;
       hasLastPivot = true;
     }
   }

@@ -12,7 +12,7 @@ if getattr(sys, "frozen", False):
 else:
     DATA_DIR = Path(__file__).resolve().parent
 CACHE_PATH = DATA_DIR / "lyrics_cache.json"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 LINE_TAG_RE = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 WORD_TAG_RE = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)")
@@ -54,9 +54,9 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
 
     for idx, (start_t, body) in enumerate(raw_lines):
         next_t = raw_lines[idx + 1][0] if idx + 1 < len(raw_lines) else (max(duration_sec, start_t + 4.0))
-        # Cap line active speaking duration so words match natural vocal cadence
+        # Cap line active speaking duration so words match natural vocal cadence + breaths
         gap = max(0.4, next_t - start_t)
-        active_dur = min(gap * 0.82, max(0.9, len(body) * 0.055 + 0.25))
+        active_dur = min(gap * 0.88, max(1.1, len(body) * 0.068 + 0.35))
         end_t = start_t + active_dur
 
         # Check for enhanced word-level tags <mm:ss.xx>
@@ -88,22 +88,33 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
             tokens = [tok for tok in body.split() if tok.strip()]
             if not tokens:
                 continue
-            # Weight each word by character count + small base pause so short words ("the") are crisp
-            weights = [max(2.0, len(re.sub(r"[^\w]", "", tok)) + 1.5) for tok in tokens]
-            total_w = sum(weights)
+            # Weight each word by syllable/char length + punctuation breath pauses
+            speak_weights = []
+            breath_weights = []
+            for tok in tokens:
+                clean_len = len(re.sub(r"[^\w]", "", tok))
+                speak_weights.append(max(2.0, clean_len + 1.2))
+                if tok.endswith(("...", ".", "!", "?")):
+                    breath_weights.append(4.8)
+                elif tok.endswith((",", ";", ":", "—", "-")):
+                    breath_weights.append(2.8)
+                else:
+                    breath_weights.append(0.4)
+            total_w = sum(speak_weights) + sum(breath_weights)
             cursor = start_t
-            for w_idx, (tok, w) in enumerate(zip(tokens, weights)):
-                wdur = (w / total_w) * active_dur
+            for w_idx, (tok, sw, bw) in enumerate(zip(tokens, speak_weights, breath_weights)):
+                wdur = (sw / total_w) * active_dur
+                pause = (bw / total_w) * active_dur
                 words.append({
                     "id": f"{idx}-{w_idx}",
                     "text": tok,
                     "start": round(cursor, 3),
-                    "end": round(cursor + max(0.22, wdur), 3),
+                    "end": round(cursor + max(0.18, wdur), 3),
                     "line_idx": idx,
                     "word_idx": w_idx,
                     "line_len": len(tokens),
                 })
-                cursor += wdur
+                cursor += wdur + pause
 
     return {"lines": lines, "words": words}
 
