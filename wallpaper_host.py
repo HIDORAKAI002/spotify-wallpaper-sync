@@ -314,6 +314,11 @@ def is_fullscreen_app_active(own_hwnd: int = 0) -> bool:
         if not user32.GetWindowRect(fg, ctypes.byref(rect)):
             return False
 
+        # Normal maximized windows have WS_CAPTION; only true borderless/F11/fullscreen apps lack it
+        style = user32.GetWindowLongW(fg, GWL_STYLE)
+        if (style & WS_CAPTION) == WS_CAPTION:
+            return False
+
         hmon = user32.MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
         if not hmon:
             return False
