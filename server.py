@@ -13,6 +13,7 @@ from spotify_media import SpotifyMediaTracker
 from lyrics_engine import LyricsEngine, build_demo_lyrics
 from audio_analyzer import AudioToneAnalyzer
 from wallpaper_host import WindowsWallpaperHost, is_fullscreen_app_active
+from tray_icon import WallpaperTray
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if getattr(sys, "frozen", False):
@@ -294,8 +295,24 @@ async def on_startup(app):
     app_state.audio.start()
     app["loop_task"] = asyncio.create_task(app_state.media_and_telemetry_loop())
 
+    def _quit_all():
+        app_state.audio.stop()
+        app_state.host.detach()
+
+    tray = WallpaperTray(
+        on_preview=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
+        on_wallpaper=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}?wallpaper=1", wallpaper_mode=True),
+        on_detach=app_state.host.detach,
+        on_quit=_quit_all,
+    )
+    tray.start()
+    app["tray"] = tray
+
 
 async def on_cleanup(app):
+    tray = app.get("tray")
+    if tray:
+        tray.stop()
     t = app.get("loop_task")
     if t and not t.done():
         t.cancel()
