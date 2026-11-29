@@ -349,3 +349,30 @@ html, body {
   padding-top: 4px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+.sd-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.sd-grid .sd-choice {
+  text-align: center;
+}
+
+.sd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.sd-label-row .sd-label {
+  margin-bottom: 0;
+}
+
+.sd-range {
+  width: 100%;
+  accent-color: var(--theme-accent, #ffffff);
+  cursor: pointer;
+}

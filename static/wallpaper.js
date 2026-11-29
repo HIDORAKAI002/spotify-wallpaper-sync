@@ -29,6 +29,8 @@ let syncOffsetMs = 0;
 let demoMode = false;
 let wallpaperAttached = isWallpaperQuery;
 let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics"
+let activeFont = "cormorant";  // "cormorant" | "playfair" | "sans" | "mono"
+let starScale = 1.0;
 let lastThemeSetAt = 0;
 let autoPauseFullscreen = true;
 let pausedForFullscreen = false;
@@ -224,6 +226,13 @@ function getThemeColors() {
   };
 }
 
+function getCanvasFont(fontSize) {
+  if (activeFont === "playfair") return `italic 500 ${fontSize}px "Playfair Display", Georgia, serif`;
+  if (activeFont === "sans") return `500 ${fontSize}px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif`;
+  if (activeFont === "mono") return `500 ${Math.round(fontSize * 0.88)}px "Cascadia Mono", Consolas, monospace`;
+  return `italic 500 ${fontSize}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+}
+
 function applyThemeUI() {
   const root = document.documentElement;
   const isAlbum = activeTheme !== "monochrome";
@@ -245,6 +254,13 @@ function applyThemeUI() {
   document.querySelectorAll("[data-theme]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.theme === activeTheme);
   });
+  document.querySelectorAll("[data-font]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.font === activeFont);
+  });
+  if ($("sdStarRange")) {
+    $("sdStarRange").value = String(starScale);
+    $("sdStarVal").textContent = `${starScale.toFixed(1)}x`;
+  }
 }
 
 // --- 60 FPS Render Loop ---
@@ -275,7 +291,7 @@ function render() {
   }
 
   // 2. Straight-Line Shooting Star + Lingering Fading Trail of Light
-  const trailLifeSec = 1.35;
+  const trailLifeSec = 1.35 * (0.7 + 0.3 * starScale);
   for (let i = shootingStars.length - 1; i >= 0; i--) {
     const st = shootingStars[i];
     const dur = Math.max(0.06, st.arriveAt - st.startAt);
@@ -305,17 +321,17 @@ function render() {
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.5 * starScale;
       ctx.lineCap = "round";
       ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, 0.85)`;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 8 * starScale;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(hx, hy);
       ctx.stroke();
       ctx.restore();
 
-      drawStarPoint(hx, hy, 5.4, 1.0, theme.rgb);
+      drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
     } else {
       // Lingering fading trail of light after arrival (continues smoothly from 0.35 -> 0.96)
       const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
@@ -330,10 +346,10 @@ function render() {
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
 
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.1 + 0.4 * decay;
+      ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
       ctx.lineCap = "round";
       ctx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${0.85 * decay})`;
-      ctx.shadowBlur = 8 * decay;
+      ctx.shadowBlur = 8 * starScale * decay;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(st.x1, st.y1);
@@ -341,7 +357,7 @@ function render() {
       ctx.restore();
 
       if (afterSec < 0.22) {
-        drawStarPoint(st.x1, st.y1, 5.0 * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+        drawStarPoint(st.x1, st.y1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
       }
     }
   }
@@ -370,7 +386,7 @@ function render() {
     ctx.save();
     ctx.translate(n.x, n.y + offsetY);
     ctx.scale(scale, scale);
-    ctx.font = `italic 500 ${fontSize}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+    ctx.font = getCanvasFont(fontSize);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (theme.useGlow) {
@@ -411,6 +427,12 @@ function connectWS() {
       wallpaperAttached = !!d.wallpaper_attached || isWallpaperQuery;
       if (d.theme && d.theme !== activeTheme && (performance.now() - lastThemeSetAt > 600)) {
         activeTheme = d.theme;
+      }
+      if (d.font_family && d.font_family !== activeFont && (performance.now() - lastThemeSetAt > 600)) {
+        activeFont = d.font_family;
+      }
+      if (typeof d.star_scale === "number" && d.star_scale !== starScale && (performance.now() - lastThemeSetAt > 600)) {
+        starScale = d.star_scale;
       }
       if (typeof d.auto_pause_fullscreen === "boolean") {
         autoPauseFullscreen = d.auto_pause_fullscreen;
@@ -514,6 +536,8 @@ async function toggleWallpaperAttach() {
     const data = await res.json();
     if (data.ok) {
       $("controlDock").classList.add("hidden");
+      resize();
+      setTimeout(resize, 160);
       showToast("Attached as Live Desktop Wallpaper!");
     } else {
       showToast("Could not attach: " + (data.error || "Unknown error"));
@@ -546,6 +570,23 @@ document.querySelectorAll("[data-theme]").forEach((btn) => {
     showToast(`Theme: ${btn.textContent}`);
   };
 });
+
+document.querySelectorAll("[data-font]").forEach((btn) => {
+  btn.onclick = () => {
+    activeFont = btn.dataset.font;
+    lastThemeSetAt = performance.now();
+    applyThemeUI();
+    sendWS({ action: "set_font", font_family: activeFont });
+    showToast(`Font: ${btn.textContent}`);
+  };
+});
+
+$("sdStarRange").oninput = (e) => {
+  starScale = parseFloat(e.target.value) || 1.0;
+  lastThemeSetAt = performance.now();
+  $("sdStarVal").textContent = `${starScale.toFixed(1)}x`;
+  sendWS({ action: "set_star_scale", star_scale: starScale });
+};
 
 $("sdAutoPause").onchange = (e) => {
   autoPauseFullscreen = e.target.checked;

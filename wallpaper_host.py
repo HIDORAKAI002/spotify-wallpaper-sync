@@ -114,6 +114,7 @@ GWL_EXSTYLE = -20
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
 WS_MINIMIZE = 0x20000000
+WS_MAXIMIZE = 0x01000000
 WS_MAXIMIZEBOX = 0x00010000
 WS_SYSMENU = 0x00080000
 WS_POPUP = 0x80000000
@@ -126,6 +127,7 @@ SWP_FRAMECHANGED = 0x0020
 SWP_SHOWWINDOW = 0x0040
 SWP_NOACTIVATE = 0x0010
 SW_SHOW = 5
+SW_RESTORE = 9
 WM_CLOSE = 0x0010
 
 if getattr(sys, "frozen", False):
@@ -337,22 +339,47 @@ class WindowsWallpaperHost:
             _log("ERROR: Could not find desktop Progman/WorkerW layer.")
             return {"ok": False, "error": "Could not locate Windows desktop wallpaper layer."}
 
-        w = user32.GetSystemMetrics(0)
-        h = user32.GetSystemMetrics(1)
-        _log(f"Attaching hwnd={hex(hwnd)} to parent={hex(parent_hwnd)} size={w}x{h}")
+        hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            mon = mi.rcMonitor
+            mon_x, mon_y = mon.left, mon.top
+            w, h = mon.right - mon.left, mon.bottom - mon.top
+        else:
+            mon_x, mon_y = 0, 0
+            w = user32.GetSystemMetrics(0)
+            h = user32.GetSystemMetrics(1)
 
-        # Strip borders/titlebar and hide from taskbar/Alt-Tab
+        parent_rect = wt.RECT()
+        if user32.GetWindowRect(parent_hwnd, ctypes.byref(parent_rect)):
+            rel_x = mon_x - parent_rect.left
+            rel_y = mon_y - parent_rect.top
+        else:
+            rel_x, rel_y = mon_x, mon_y
+
+        _log(f"Attaching hwnd={hex(hwnd)} to parent={hex(parent_hwnd)} pos=({rel_x},{rel_y}) size={w}x{h}")
+
+        # Restore if minimized/maximized so Chromium unlocks its client size
+        user32.ShowWindow(hwnd, SW_RESTORE)
+
+        # Strip borders/titlebar/maximize flags and hide from taskbar/Alt-Tab
         style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-        style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP)) | WS_CHILD | WS_VISIBLE
+        style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZE | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP)) | WS_CHILD | WS_VISIBLE
         user32.SetWindowLongW(hwnd, GWL_STYLE, style)
 
         ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
         ex_style = (ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
 
+        # Resize to full monitor BEFORE and AFTER SetParent so Chromium's Aura host updates to 100%
+        flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE
+        user32.SetWindowPos(hwnd, 0, mon_x, mon_y, w, h, flags)
         user32.SetParent(hwnd, parent_hwnd)
-        user32.SetWindowPos(hwnd, insert_after, 0, 0, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE)
+        user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, flags)
         user32.ShowWindow(hwnd, SW_SHOW)
+        time.sleep(0.08)
+        user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, flags)
 
         self.attached_hwnd = hwnd
         self.is_attached = True

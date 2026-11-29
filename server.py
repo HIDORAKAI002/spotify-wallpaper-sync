@@ -25,6 +25,7 @@ STATIC_DIR = BUNDLE_DIR / "static"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 PORT = 8787
 VALID_THEMES = {"monochrome", "album_full", "album_lyrics"}
+VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
 DEMO_PALETTE = {
     "bg": "#0b091a",
     "fg": "#ebe8ff",
@@ -49,6 +50,8 @@ class WallpaperSyncServer:
         self.demo_lyrics: dict = build_demo_lyrics()
         self.sync_offset_ms: int = 0
         self.theme: str = "monochrome"
+        self.font_family: str = "cormorant"
+        self.star_scale: float = 1.0
         self.auto_pause_fullscreen: bool = True
         self.paused_for_fullscreen: bool = False
         self._lyrics_task: asyncio.Task | None = None
@@ -60,6 +63,13 @@ class WallpaperSyncServer:
                 data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
                 if data.get("theme") in VALID_THEMES:
                     self.theme = data["theme"]
+                if data.get("font_family") in VALID_FONTS:
+                    self.font_family = data["font_family"]
+                try:
+                    if data.get("star_scale") is not None:
+                        self.star_scale = max(0.5, min(2.5, float(data["star_scale"])))
+                except (TypeError, ValueError):
+                    pass
                 try:
                     if data.get("sync_offset_ms") is not None:
                         self.sync_offset_ms = int(data["sync_offset_ms"])
@@ -76,6 +86,8 @@ class WallpaperSyncServer:
             tmp.write_text(
                 json.dumps({
                     "theme": self.theme,
+                    "font_family": self.font_family,
+                    "star_scale": self.star_scale,
                     "sync_offset_ms": self.sync_offset_ms,
                     "auto_pause_fullscreen": self.auto_pause_fullscreen,
                 }, indent=2),
@@ -124,6 +136,8 @@ class WallpaperSyncServer:
             "demo_mode": self.demo_mode,
             "wallpaper_attached": self.host.is_attached,
             "theme": self.theme,
+            "font_family": self.font_family,
+            "star_scale": self.star_scale,
             "auto_pause_fullscreen": self.auto_pause_fullscreen,
             "paused_for_fullscreen": self.paused_for_fullscreen,
             "audio": self.audio.snapshot(),
@@ -223,6 +237,19 @@ async def ws_handler(req):
                     app_state.theme = t
                     app_state._save_settings()
                     await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_font":
+                f = str(data.get("font_family", "cormorant"))
+                if f in VALID_FONTS:
+                    app_state.font_family = f
+                    app_state._save_settings()
+                    await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_star_scale":
+                try:
+                    app_state.star_scale = max(0.5, min(2.5, float(data.get("star_scale", 1.0))))
+                except (TypeError, ValueError):
+                    continue
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
             elif act == "set_auto_pause":
                 app_state.auto_pause_fullscreen = bool(data.get("enabled", True))
                 if not app_state.auto_pause_fullscreen:

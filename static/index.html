@@ -6,7 +6,7 @@
   <title>Spotify Wallpaper Sync</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -60,6 +60,24 @@
         <button class="sd-choice" data-theme="album_full">Album Colors</button>
         <button class="sd-choice" data-theme="album_lyrics">Black + Album Lyrics</button>
       </div>
+    </div>
+
+    <div class="sd-section">
+      <div class="sd-label">Text Font</div>
+      <div class="sd-grid">
+        <button class="sd-choice active" data-font="cormorant">Cormorant</button>
+        <button class="sd-choice" data-font="playfair">Playfair</button>
+        <button class="sd-choice" data-font="sans">Clean Sans</button>
+        <button class="sd-choice" data-font="mono">Mono</button>
+      </div>
+    </div>
+
+    <div class="sd-section">
+      <div class="sd-label-row">
+        <span class="sd-label">Star &amp; Trail Size</span>
+        <span class="sd-val" id="sdStarVal">1.0x</span>
+      </div>
+      <input class="sd-range" id="sdStarRange" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
     </div>
 
     <div class="sd-section">
