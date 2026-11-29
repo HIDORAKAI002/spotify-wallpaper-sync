@@ -425,7 +425,7 @@ function connectWS() {
       const cx = dm.x / scale;
       const cy = dm.y / scale;
       const arrowBtn = $("asciiArrowBtn");
-      const overArrow = cx >= W - 54 && Math.abs(cy - H * 0.5) <= 54;
+      const overArrow = cx >= W - 72 && Math.abs(cy - H * 0.5) <= 72;
       if (arrowBtn) arrowBtn.classList.toggle("hover-active", overArrow);
 
       if (dm.clicked) {

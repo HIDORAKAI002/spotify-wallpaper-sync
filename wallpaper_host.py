@@ -338,6 +338,7 @@ class DesktopMouseBridge:
 
     def __init__(self):
         self._was_down = False
+        self._last_click_ts = 0.0
 
     def poll(self, attached_hwnd: int) -> dict:
         if not attached_hwnd:
@@ -347,8 +348,14 @@ class DesktopMouseBridge:
             state = user32.GetAsyncKeyState(VK_LBUTTON)
             is_down = bool(state & 0x8000)
             was_pressed = bool(state & 0x0001)
-            clicked_edge = (is_down and not self._was_down) or (was_pressed and not self._was_down)
+            raw_click = (is_down and not self._was_down) or (was_pressed and not self._was_down)
             self._was_down = is_down
+
+            now = time.monotonic()
+            clicked_edge = False
+            if raw_click and (now - self._last_click_ts) > 0.18:
+                clicked_edge = True
+                self._last_click_ts = now
 
             pt = wt.POINT()
             if not user32.GetCursorPos(ctypes.byref(pt)):
