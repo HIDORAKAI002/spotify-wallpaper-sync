@@ -285,12 +285,19 @@ def _find_browser_exe() -> Optional[str]:
     return None
 
 
-def is_fullscreen_app_active(own_hwnd: int = 0) -> bool:
+def is_fullscreen_app_active(own_hwnd: int = 0, own_pids: Optional[set[int]] = None) -> bool:
     """Returns True if another foreground application is covering the full monitor."""
     try:
         fg = user32.GetForegroundWindow()
         if not fg or fg == own_hwnd:
             return False
+        if own_hwnd and user32.GetAncestor(fg, GA_ROOT) == own_hwnd:
+            return False
+        if own_pids:
+            fg_pid = wt.DWORD(0)
+            user32.GetWindowThreadProcessId(fg, ctypes.byref(fg_pid))
+            if fg_pid.value in own_pids or fg_pid.value == os.getpid():
+                return False
         if not user32.IsWindowVisible(fg) or user32.IsIconic(fg):
             return False
 
@@ -418,6 +425,7 @@ class WindowsWallpaperHost:
         self.attached_hwnd: int = 0
         self.is_attached: bool = False
         self._proc: Optional[subprocess.Popen] = None
+        self.own_pids: set[int] = {os.getpid()}
 
     def launch_window(self, url: str, wallpaper_mode: bool = False) -> dict:
         exe = _find_browser_exe()
@@ -444,6 +452,8 @@ class WindowsWallpaperHost:
             args.append("--window-size=1280,760")
 
         self._proc = subprocess.Popen(args)
+        if self._proc and self._proc.pid:
+            self.own_pids.add(self._proc.pid)
         if wallpaper_mode:
             return self.attach_existing("Spotify Wallpaper Sync", wait_sec=8.0)
         return {"ok": True, "attached": False}
@@ -526,6 +536,10 @@ class WindowsWallpaperHost:
 
         self.attached_hwnd = hwnd
         self.is_attached = True
+        pid = wt.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value:
+            self.own_pids.add(pid.value)
         _log("Attached successfully!")
         return {"ok": True, "attached": True, "width": w, "height": h}
 

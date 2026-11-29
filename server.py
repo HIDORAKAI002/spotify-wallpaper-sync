@@ -162,7 +162,7 @@ class WallpaperSyncServer:
                 if now - last_media_poll >= 0.45:
                     last_media_poll = now
                     self.paused_for_fullscreen = (
-                        is_fullscreen_app_active(self.host.attached_hwnd)
+                        is_fullscreen_app_active(self.host.attached_hwnd, self.host.own_pids)
                         if self.auto_pause_fullscreen
                         else False
                     )
