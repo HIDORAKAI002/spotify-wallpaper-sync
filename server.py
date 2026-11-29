@@ -54,6 +54,7 @@ class WallpaperSyncServer:
         self.theme: str = "monochrome"
         self.font_family: str = "cormorant"
         self.star_scale: float = 1.0
+        self.display_mode: str = "word"
         self.auto_pause_fullscreen: bool = True
         self.paused_for_fullscreen: bool = False
         self._lyrics_task: asyncio.Task | None = None
@@ -70,6 +71,8 @@ class WallpaperSyncServer:
                     self.theme = data["theme"]
                 if data.get("font_family") in VALID_FONTS:
                     self.font_family = data["font_family"]
+                if data.get("display_mode") in {"word", "line"}:
+                    self.display_mode = data["display_mode"]
                 try:
                     if data.get("star_scale") is not None:
                         self.star_scale = max(0.5, min(2.5, float(data["star_scale"])))
@@ -93,6 +96,7 @@ class WallpaperSyncServer:
                     "theme": self.theme,
                     "font_family": self.font_family,
                     "star_scale": self.star_scale,
+                    "display_mode": self.display_mode,
                     "sync_offset_ms": self.sync_offset_ms,
                     "auto_pause_fullscreen": self.auto_pause_fullscreen,
                 }, indent=2),
@@ -143,6 +147,7 @@ class WallpaperSyncServer:
             "theme": self.theme,
             "font_family": self.font_family,
             "star_scale": self.star_scale,
+            "display_mode": self.display_mode,
             "auto_pause_fullscreen": self.auto_pause_fullscreen,
             "paused_for_fullscreen": self.paused_for_fullscreen,
             "audio": self.audio.snapshot(),
@@ -270,6 +275,12 @@ async def ws_handler(req):
                     continue
                 app_state._save_settings()
                 await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_display_mode":
+                m = str(data.get("display_mode", "word"))
+                if m in {"word", "line"}:
+                    app_state.display_mode = m
+                    app_state._save_settings()
+                    await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
             elif act == "set_auto_pause":
                 app_state.auto_pause_fullscreen = bool(data.get("enabled", True))
                 if not app_state.auto_pause_fullscreen:
@@ -331,9 +342,14 @@ async def on_startup(app):
         t.daemon = True
         t.start()
 
+    def _open_live_settings():
+        if app_state._loop:
+            asyncio.run_coroutine_threadsafe(app_state.broadcast({"type": "open_settings"}), app_state._loop)
+
     tray = WallpaperTray(
         on_preview=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
         on_wallpaper=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}?wallpaper=1", wallpaper_mode=True),
+        on_settings=_open_live_settings,
         on_detach=app_state.host.detach,
         on_quit=_quit_all,
     )

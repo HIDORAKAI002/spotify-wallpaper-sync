@@ -429,6 +429,10 @@ function connectWS() {
       if (arrowBtn) arrowBtn.classList.toggle("hover-active", overArrow);
 
       if (dm.clicked) {
+        if (overArrow) {
+          toggleSettingsDrawer();
+          return;
+        }
         const el = document.elementFromPoint(cx, cy);
         if (el) {
           if (el.id === "sdStarRange") {
@@ -447,6 +451,8 @@ function connectWS() {
           }
         }
       }
+    } else if (msg.type === "open_settings") {
+      toggleSettingsDrawer(true);
     } else if (msg.type === "tick") {
       const d = msg.data;
       audioState = d.audio || audioState;
@@ -461,6 +467,14 @@ function connectWS() {
       }
       if (typeof d.star_scale === "number" && d.star_scale !== starScale && (performance.now() - lastThemeSetAt > 600)) {
         starScale = d.star_scale;
+      }
+      if (d.display_mode && d.display_mode !== displayMode && (performance.now() - lastThemeSetAt > 600)) {
+        displayMode = d.display_mode;
+        $("modeWordBtn").classList.toggle("active", displayMode === "word");
+        $("modeLineBtn").classList.toggle("active", displayMode === "line");
+        $("sdWordBtn").classList.toggle("active", displayMode === "word");
+        $("sdLineBtn").classList.toggle("active", displayMode === "line");
+        resetVisualTimeline();
       }
       if (typeof d.auto_pause_fullscreen === "boolean") {
         autoPauseFullscreen = d.auto_pause_fullscreen;
@@ -533,11 +547,13 @@ function sendWS(obj) {
 
 function setDisplayMode(mode) {
   displayMode = mode;
+  lastThemeSetAt = performance.now();
   $("modeWordBtn").classList.toggle("active", mode === "word");
   $("modeLineBtn").classList.toggle("active", mode === "line");
   $("sdWordBtn").classList.toggle("active", mode === "word");
   $("sdLineBtn").classList.toggle("active", mode === "line");
   resetVisualTimeline();
+  sendWS({ action: "set_display_mode", display_mode: mode });
   showToast(mode === "word" ? "Word-by-Word Mode" : "Phrase Mode");
 }
 

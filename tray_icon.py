@@ -29,11 +29,13 @@ class WallpaperTray:
         self,
         on_preview: Callable[[], None],
         on_wallpaper: Callable[[], None],
+        on_settings: Callable[[], None],
         on_detach: Callable[[], None],
         on_quit: Callable[[], None],
     ):
         self._on_preview = on_preview
         self._on_wallpaper = on_wallpaper
+        self._on_settings = on_settings
         self._on_detach = on_detach
         self._on_quit = on_quit
         self._icon: Optional["pystray.Icon"] = None
@@ -44,6 +46,7 @@ class WallpaperTray:
             return
         menu = pystray.Menu(
             pystray.MenuItem("Open Preview Window", lambda _i, _m: self._run_async(self._on_preview), default=True),
+            pystray.MenuItem("Wallpaper Settings (Live)", lambda _i, _m: self._run_async(self._on_settings)),
             pystray.MenuItem("Set as Live Wallpaper", lambda _i, _m: self._run_async(self._on_wallpaper)),
             pystray.MenuItem("Detach & Restore Desktop", lambda _i, _m: self._run_async(self._on_detach)),
             pystray.Menu.SEPARATOR,

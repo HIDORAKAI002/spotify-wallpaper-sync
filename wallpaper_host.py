@@ -344,8 +344,10 @@ class DesktopMouseBridge:
             self._was_down = False
             return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
         try:
-            is_down = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
-            clicked_edge = is_down and not self._was_down
+            state = user32.GetAsyncKeyState(VK_LBUTTON)
+            is_down = bool(state & 0x8000)
+            was_pressed = bool(state & 0x0001)
+            clicked_edge = (is_down and not self._was_down) or (was_pressed and not self._was_down)
             self._was_down = is_down
 
             pt = wt.POINT()
