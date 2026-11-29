@@ -40,6 +40,15 @@ user32.SetWindowPos.restype = wt.BOOL
 user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 user32.ShowWindow.restype = wt.BOOL
 
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+
+user32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wt.DWORD, ctypes.c_void_p]
+user32.keybd_event.restype = None
+
+VK_F11 = 0x7A
+KEYEVENTF_KEYUP = 0x0002
+
 user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 user32.PostMessageW.restype = wt.BOOL
 
@@ -312,6 +321,7 @@ class WindowsWallpaperHost:
             w = user32.GetSystemMetrics(0)
             h = user32.GetSystemMetrics(1)
             args.append(f"--window-size={w},{h}")
+            args.append("--start-fullscreen")
         else:
             args.append("--window-size=1280,760")
 
@@ -363,6 +373,21 @@ class WindowsWallpaperHost:
         # Restore if minimized/maximized so Chromium unlocks its client size
         user32.ShowWindow(hwnd, SW_RESTORE)
 
+        # If window still has a Chromium titlebar (preview mode -> attach), trigger F11 fullscreen first
+        win_rect = wt.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(win_rect)):
+            cur_w = win_rect.right - win_rect.left
+            cur_h = win_rect.bottom - win_rect.top
+            if cur_w < w or cur_h < h:
+                try:
+                    user32.SetForegroundWindow(hwnd)
+                    time.sleep(0.06)
+                    user32.keybd_event(VK_F11, 0, 0, None)
+                    user32.keybd_event(VK_F11, 0, KEYEVENTF_KEYUP, None)
+                    time.sleep(0.32)
+                except Exception:
+                    pass
+
         # Strip borders/titlebar/maximize flags and hide from taskbar/Alt-Tab
         style = user32.GetWindowLongW(hwnd, GWL_STYLE)
         style = (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZE | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP)) | WS_CHILD | WS_VISIBLE
@@ -378,7 +403,7 @@ class WindowsWallpaperHost:
         user32.SetParent(hwnd, parent_hwnd)
         user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, flags)
         user32.ShowWindow(hwnd, SW_SHOW)
-        time.sleep(0.08)
+        time.sleep(0.10)
         user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, flags)
 
         self.attached_hwnd = hwnd

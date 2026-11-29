@@ -110,6 +110,7 @@ class SpotifyMediaTracker:
         self._anchor_wall_ts: float = time.monotonic()
         self.last_error: Optional[str] = None
         self._manager = None
+        self._empty_polls: int = 0
         self.palette: dict = dict(DEFAULT_PALETTE)
         self._palette_track_id: str = ""
 
@@ -151,6 +152,10 @@ class SpotifyMediaTracker:
                 chosen = self._manager.get_current_session()
 
             if chosen is None:
+                self._empty_polls += 1
+                if self._empty_polls >= 10:
+                    self._manager = None
+                    self._empty_polls = 0
                 self.title = ""
                 self.artist = ""
                 self.album = ""
@@ -161,6 +166,7 @@ class SpotifyMediaTracker:
                 self._palette_track_id = ""
                 self.palette = dict(DEFAULT_PALETTE)
                 return self.snapshot()
+            self._empty_polls = 0
 
             props = await chosen.try_get_media_properties_async()
             pb = chosen.get_playback_info()

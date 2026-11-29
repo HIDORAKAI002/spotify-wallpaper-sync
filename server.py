@@ -291,6 +291,21 @@ async def api_state(_req):
     return web.json_response(app_state._active_payload())
 
 
+async def api_shutdown(_req):
+    app_state.host.detach()
+    app_state.audio.stop()
+    tray = _req.app.get("tray")
+    if tray:
+        tray.stop()
+
+    async def _delayed_exit():
+        await asyncio.sleep(0.08)
+        os._exit(0)
+
+    asyncio.create_task(_delayed_exit())
+    return web.json_response({"ok": True})
+
+
 async def on_startup(app):
     app_state.audio.start()
     app["loop_task"] = asyncio.create_task(app_state.media_and_telemetry_loop())
@@ -336,8 +351,43 @@ def create_app():
     app.router.add_post("/api/wallpaper/attach", api_attach)
     app.router.add_post("/api/wallpaper/detach", api_detach)
     app.router.add_post("/api/wallpaper/launch", api_launch)
+    app.router.add_post("/api/shutdown", api_shutdown)
     app.router.add_static("/static", STATIC_DIR)
     return app
+
+
+def _stop_existing_instance():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        if s.connect_ex(("127.0.0.1", PORT)) != 0:
+            return
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/shutdown", data=b"{}", method="POST")
+        urllib.request.urlopen(req, timeout=2.0).read()
+    except Exception:
+        pass
+    # Wait up to 1.8s for port 8787 to clear
+    for _ in range(18):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.15)
+            if s.connect_ex(("127.0.0.1", PORT)) != 0:
+                return
+        time.sleep(0.1)
+    # Fallback: force-terminate older process listening on PORT (hidden window)
+    try:
+        import subprocess
+        subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                f"$c = Get-NetTCPConnection -LocalPort {PORT} -State Listen -ErrorAction SilentlyContinue; "
+                "if ($c) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }",
+            ],
+            creationflags=0x08000000,
+            timeout=4,
+        )
+        time.sleep(0.3)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
@@ -345,21 +395,7 @@ if __name__ == "__main__":
     no_window = "--no-window" in sys.argv
     url = f"http://127.0.0.1:{PORT}" + ("?wallpaper=1" if wallpaper_arg else "")
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.4)
-        if s.connect_ex(("127.0.0.1", PORT)) == 0:
-            if not no_window:
-                try:
-                    req = urllib.request.Request(
-                        f"http://127.0.0.1:{PORT}/api/wallpaper/launch",
-                        data=json.dumps({"wallpaper": wallpaper_arg}).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    urllib.request.urlopen(req, timeout=10).read()
-                except Exception:
-                    app_state.host.launch_window(url, wallpaper_mode=wallpaper_arg)
-            sys.exit(0)
+    _stop_existing_instance()
 
     if not no_window:
         t = threading.Timer(0.9, app_state.host.launch_window, args=(url, wallpaper_arg))
