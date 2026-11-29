@@ -136,7 +136,7 @@ function scheduleUpcomingLyrics(songTime) {
   const items = displayMode === "word" ? (lyricsData.words || []) : (lyricsData.lines || []);
   if (!items.length) return;
 
-  const leadTime = 0.18;
+  const leadTime = 0.34;
   const pOff = pivotOffsetY();
 
   for (const item of items) {
@@ -149,10 +149,10 @@ function scheduleUpcomingLyrics(songTime) {
       const pivotX = pos.x;
       const pivotY = pos.y - pOff;
 
-      const arriveAt = Math.max(songTime + 0.04, item.start);
-      let startAt = item.start - 0.16;
+      const arriveAt = Math.max(songTime + 0.08, item.start);
+      let startAt = item.start - 0.28;
       if (hasLastPivot && lastArriveAt > 0) {
-        startAt = Math.max(startAt, Math.min(arriveAt - 0.06, lastArriveAt + 0.02));
+        startAt = Math.max(startAt, Math.min(arriveAt - 0.10, lastArriveAt + 0.01));
       }
       startAt = Math.min(startAt, songTime);
 
@@ -185,9 +185,13 @@ function scheduleUpcomingLyrics(songTime) {
   }
 }
 
-// Speed-ramp easing: fast punchy entrance that smoothly locks into place
+// Speed-ramp easing for crisp word settle; smooth cubic glide for shooting star
 function easeOutExpo(t) {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+function easeOutCubic(t) {
+  return t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
 }
 
 // Pure tiny 4-point star at the head of the straight shooting star
@@ -315,9 +319,9 @@ function render() {
     if (p < 0) continue;
 
     if (p <= 1.0) {
-      // Active flight
-      const headP = easeOutExpo(Math.max(0, Math.min(1, p)));
-      const tailP = easeOutExpo(Math.max(0, Math.min(1, p - 0.35))) * 0.35;
+      // Smooth visible flight
+      const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
+      const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
       const hx = st.x0 + (st.x1 - st.x0) * headP;
       const hy = st.y0 + (st.y1 - st.y0) * headP;
       const tx = st.x0 + (st.x1 - st.x0) * tailP;
@@ -342,9 +346,9 @@ function render() {
 
       drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
     } else {
-      // Lingering fading trail of light after arrival (continues smoothly from 0.35 -> 0.96)
+      // Lingering fading trail of light after arrival (continues smoothly from 0.42 -> 0.96)
       const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
-      const shrink = 0.35 + (1 - decay) * 0.61;
+      const shrink = 0.42 + (1 - decay) * 0.54;
       const tx = st.x0 + (st.x1 - st.x0) * shrink;
       const ty = st.y0 + (st.y1 - st.y0) * shrink;
 
