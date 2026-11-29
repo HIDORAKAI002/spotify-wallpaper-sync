@@ -13,7 +13,7 @@
 
 <br/>
 
-![Spotify Wallpaper Sync Live Desktop Preview](assets/preview.jpg)
+![Spotify Wallpaper Sync Live Desktop Preview](assets/preview.gif)
 
 </div>
 
