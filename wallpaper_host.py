@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+import winreg
 from pathlib import Path
 from typing import Optional
 
@@ -74,6 +75,46 @@ kernel32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
 kernel32.TerminateProcess.restype = wt.BOOL
 kernel32.CloseHandle.argtypes = [wt.HANDLE]
 kernel32.CloseHandle.restype = wt.BOOL
+
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wt.DWORD),
+        ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+kernel32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+kernel32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+kernel32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32FirstW.restype = wt.BOOL
+kernel32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+kernel32.Process32NextW.restype = wt.BOOL
+
+COMPETING_WALLPAPER_EXES = {
+    "wallpaper32.exe",
+    "wallpaper64.exe",
+    "ui32.exe",
+    "lively.exe",
+    "lively.ui.exe",
+    "lively.playerwebview2.exe",
+    "lively.playercefsharp.exe",
+    "sucrose.exe",
+    "desktophut.exe",
+}
+STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_REG_NAME = "SpotifyWallpaperSync"
 
 GA_ROOT = 2
 PROCESS_TERMINATE = 0x0001
@@ -418,6 +459,67 @@ class DesktopMouseBridge:
             }
         except Exception:
             return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+
+
+def set_run_on_startup(enabled: bool) -> bool:
+    """Adds or removes SpotifyWallpaperSync from HKCU Run registry key."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                if getattr(sys, "frozen", False):
+                    cmd = f'"{Path(sys.executable).resolve()}" --wallpaper'
+                else:
+                    pyw = Path(sys.executable).with_name("pythonw.exe")
+                    exe = pyw if pyw.exists() else Path(sys.executable)
+                    script = Path(__file__).resolve().with_name("server.py")
+                    cmd = f'"{exe}" "{script}" --wallpaper'
+                winreg.SetValueEx(key, STARTUP_REG_NAME, 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(key, STARTUP_REG_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+def is_run_on_startup_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, STARTUP_REG_NAME)
+            return bool(val)
+    except Exception:
+        return False
+
+
+def kill_competing_wallpapers() -> int:
+    """Terminates competing live-wallpaper processes when Exclusive Mode is enabled."""
+    killed = 0
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap == INVALID_HANDLE_VALUE or not snap:
+        return 0
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            return 0
+        own_pid = os.getpid()
+        while True:
+            name = (entry.szExeFile or "").lower()
+            if name in COMPETING_WALLPAPER_EXES and entry.th32ProcessID != own_pid:
+                hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, entry.th32ProcessID)
+                if hproc:
+                    if kernel32.TerminateProcess(hproc, 0):
+                        killed += 1
+                    kernel32.CloseHandle(hproc)
+            if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                break
+    except Exception:
+        pass
+    finally:
+        kernel32.CloseHandle(snap)
+    return killed
 
 
 class WindowsWallpaperHost:

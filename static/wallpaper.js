@@ -497,6 +497,12 @@ function connectWS() {
         $("sdLineBtn").classList.toggle("active", displayMode === "line");
         resetVisualTimeline();
       }
+      if (typeof d.run_on_startup === "boolean" && $("sdStartup") && (performance.now() - lastThemeSetAt > 600)) {
+        $("sdStartup").checked = d.run_on_startup;
+      }
+      if (typeof d.exclusive_wallpaper_mode === "boolean" && $("sdExclusive") && (performance.now() - lastThemeSetAt > 600)) {
+        $("sdExclusive").checked = d.exclusive_wallpaper_mode;
+      }
       if (typeof d.auto_pause_fullscreen === "boolean") {
         autoPauseFullscreen = d.auto_pause_fullscreen;
       }
@@ -669,6 +675,22 @@ $("sdStarRange").oninput = (e) => {
   $("sdStarVal").textContent = `${starScale.toFixed(1)}x`;
   sendWS({ action: "set_star_scale", star_scale: starScale });
 };
+
+if ($("sdStartup")) {
+  $("sdStartup").onchange = (e) => {
+    lastThemeSetAt = performance.now();
+    sendWS({ action: "set_startup", enabled: e.target.checked });
+    showToast(e.target.checked ? "Added to Windows startup" : "Removed from Windows startup");
+  };
+}
+
+if ($("sdExclusive")) {
+  $("sdExclusive").onchange = (e) => {
+    lastThemeSetAt = performance.now();
+    sendWS({ action: "set_exclusive", enabled: e.target.checked });
+    showToast(e.target.checked ? "Exclusive Mode ON (stopping other wallpapers)" : "Exclusive Mode OFF");
+  };
+}
 
 if ($("sdAutoPause")) {
   $("sdAutoPause").onchange = (e) => {

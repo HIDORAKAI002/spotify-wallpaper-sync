@@ -12,7 +12,14 @@ from aiohttp import web
 from spotify_media import SpotifyMediaTracker
 from lyrics_engine import LyricsEngine, build_demo_lyrics
 from audio_analyzer import AudioToneAnalyzer
-from wallpaper_host import WindowsWallpaperHost, DesktopMouseBridge, is_fullscreen_app_active
+from wallpaper_host import (
+    WindowsWallpaperHost,
+    DesktopMouseBridge,
+    is_fullscreen_app_active,
+    set_run_on_startup,
+    is_run_on_startup_enabled,
+    kill_competing_wallpapers,
+)
 from tray_icon import WallpaperTray
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -57,6 +64,8 @@ class WallpaperSyncServer:
         self.display_mode: str = "word"
         self.auto_pause_fullscreen: bool = False
         self.paused_for_fullscreen: bool = False
+        self.run_on_startup: bool = is_run_on_startup_enabled()
+        self.exclusive_wallpaper_mode: bool = False
         self._lyrics_task: asyncio.Task | None = None
         self._stop_event: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -85,6 +94,11 @@ class WallpaperSyncServer:
                     pass
                 if "auto_pause_fullscreen" in data:
                     self.auto_pause_fullscreen = bool(data["auto_pause_fullscreen"])
+                if "exclusive_wallpaper_mode" in data:
+                    self.exclusive_wallpaper_mode = bool(data["exclusive_wallpaper_mode"])
+                if "run_on_startup" in data:
+                    self.run_on_startup = bool(data["run_on_startup"])
+                    set_run_on_startup(self.run_on_startup)
             except Exception:
                 pass
 
@@ -99,6 +113,8 @@ class WallpaperSyncServer:
                     "display_mode": self.display_mode,
                     "sync_offset_ms": self.sync_offset_ms,
                     "auto_pause_fullscreen": self.auto_pause_fullscreen,
+                    "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
+                    "run_on_startup": self.run_on_startup,
                 }, indent=2),
                 encoding="utf-8",
             )
@@ -151,14 +167,22 @@ class WallpaperSyncServer:
             "display_mode": self.display_mode,
             "auto_pause_fullscreen": self.auto_pause_fullscreen,
             "paused_for_fullscreen": self.paused_for_fullscreen,
+            "run_on_startup": self.run_on_startup,
+            "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
             "audio": self.audio.snapshot(),
         }
 
     async def media_and_telemetry_loop(self):
         last_media_poll = 0.0
+        last_exclusive_check = 0.0
+        if self.exclusive_wallpaper_mode:
+            kill_competing_wallpapers()
         while True:
             try:
                 now = time.monotonic()
+                if self.exclusive_wallpaper_mode and (now - last_exclusive_check >= 2.5):
+                    last_exclusive_check = now
+                    kill_competing_wallpapers()
                 if now - last_media_poll >= 0.12:
                     last_media_poll = now
                     self.paused_for_fullscreen = False
@@ -286,6 +310,19 @@ async def ws_handler(req):
                 app_state.auto_pause_fullscreen = bool(data.get("enabled", True))
                 if not app_state.auto_pause_fullscreen:
                     app_state.paused_for_fullscreen = False
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_startup":
+                enabled = bool(data.get("enabled", False))
+                app_state.run_on_startup = enabled
+                set_run_on_startup(enabled)
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_exclusive":
+                enabled = bool(data.get("enabled", False))
+                app_state.exclusive_wallpaper_mode = enabled
+                if enabled:
+                    kill_competing_wallpapers()
                 app_state._save_settings()
                 await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
     finally:
