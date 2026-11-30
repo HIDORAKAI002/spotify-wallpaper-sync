@@ -3,18 +3,26 @@ const ctx = canvas.getContext("2d");
 const $ = (id) => document.getElementById(id);
 
 const isWallpaperQuery = new URLSearchParams(location.search).get("wallpaper") === "1";
+document.title = isWallpaperQuery ? "SWS::WallpaperLayer" : "Spotify Wallpaper Sync — Preview";
 
 let W = window.innerWidth;
 let H = window.innerHeight;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
+let asciiDrops = [];
 
 function resize() {
+  const prevW = W || 1;
+  const prevH = H || 1;
   W = window.innerWidth;
   H = window.innerHeight;
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.floor(W * dpr);
   canvas.height = Math.floor(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const dr of asciiDrops) {
+    dr.x = (dr.x / prevW) * W;
+    dr.y = (dr.y / prevH) * H;
+  }
 }
 window.addEventListener("resize", resize);
 resize();
@@ -53,6 +61,14 @@ let albumPalette = {
 let albumCoverCanvas = null;
 let albumCoverTrackId = "";
 let albumCoverLoading = "";
+let lastFramePerf = performance.now();
+let lastClockKey = "";
+let lastUiSig = "";
+let cachedWashKey = "";
+let cachedWashGrad = null;
+const domNpEq = $("npEq");
+const domAsciiHud = $("asciiHud");
+const domAsciiClock = $("asciiClock");
 
 function loadAlbumCover(tid) {
   if (!tid || albumCoverTrackId === tid || albumCoverLoading === tid) return;
@@ -64,8 +80,16 @@ function loadAlbumCover(tid) {
     off.width = 480;
     off.height = 480;
     const octx = off.getContext("2d");
+    const iw = img.naturalWidth || img.width || 480;
+    const ih = img.naturalHeight || img.height || 480;
+    const side = Math.min(iw, ih);
+    const sx = (iw - side) * 0.5;
+    const sy = (ih - side) * 0.5;
     octx.filter = "blur(14px) saturate(1.15)";
-    octx.drawImage(img, -24, -24, 528, 528);
+    octx.drawImage(img, sx, sy, side, side, -24, -24, 528, 528);
+    octx.filter = "none";
+    octx.fillStyle = "rgba(6, 6, 10, 0.56)";
+    octx.fillRect(0, 0, 480, 480);
     albumCoverCanvas = off;
     albumCoverTrackId = tid;
     albumCoverLoading = "";
@@ -83,7 +107,6 @@ let anchorWall = performance.now() / 1000;
 let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireAt }
 let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
 let pulseRings = [];      // { x, y, startAt, maxR }
-let asciiDrops = [];      // { x, y, speed, ch }
 let scheduledIds = new Set();
 const ASCII_CHARS = [".", ":", "·", "∶", "✦", "+", "*"];
 let lastPivot = { x: W * 0.5, y: H * 0.45 };
@@ -159,6 +182,7 @@ function resetVisualTimeline() {
   scheduledIds.clear();
   hasLastPivot = false;
   lastArriveAt = -1;
+  lastClockPos = 0;
   lastPivot = { x: W * 0.5, y: H * 0.45 };
 }
 
@@ -188,8 +212,9 @@ function scheduleUpcomingLyrics(songTime) {
       let startAt = item.start - 0.28;
       if (hasLastPivot && lastArriveAt > 0) {
         startAt = Math.max(startAt, Math.min(arriveAt - 0.10, lastArriveAt + 0.01));
+      } else {
+        startAt = Math.min(startAt, songTime);
       }
-      startAt = Math.min(startAt, songTime);
 
       if (hasLastPivot) {
         shootingStars.push({
@@ -330,7 +355,7 @@ function applyThemeUI() {
   document.querySelectorAll("[data-effect]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.effect === activeEffect);
   });
-  if ($("sdStarRange")) {
+  if ($("sdStarRange") && document.activeElement !== $("sdStarRange")) {
     $("sdStarRange").value = String(starScale);
     $("sdStarVal").textContent = `${starScale.toFixed(1)}x`;
   }
@@ -360,13 +385,16 @@ function render() {
     const dw = albumCoverCanvas.width * scale;
     const dh = albumCoverCanvas.height * scale;
     ctx.drawImage(albumCoverCanvas, (W - dw) * 0.5, (H - dh) * 0.5, dw, dh);
-    ctx.fillStyle = "rgba(6, 6, 10, 0.56)";
-    ctx.fillRect(0, 0, W, H);
-  } else if (theme.useBgWash) {
-    const wash = ctx.createRadialGradient(W * 0.5, H * 0.48, 0, W * 0.5, H * 0.48, Math.max(W, H) * 0.65);
-    wash.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.20)`);
-    wash.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = wash;
+  } else if (theme.useBgWash || theme.useCover) {
+    const washKey = `${W}x${H}:${cr},${cg},${cb}`;
+    if (washKey !== cachedWashKey || !cachedWashGrad) {
+      cachedWashKey = washKey;
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, 0, W * 0.5, H * 0.48, Math.max(W, H) * 0.65);
+      g.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.20)`);
+      g.addColorStop(1, "rgba(0, 0, 0, 0)");
+      cachedWashGrad = g;
+    }
+    ctx.fillStyle = cachedWashGrad;
     ctx.fillRect(0, 0, W, H);
   }
 
@@ -462,6 +490,10 @@ function render() {
     }
   }
 
+  const nowPerf = performance.now();
+  const dtScale = Math.min(0.05, Math.max(0.001, (nowPerf - lastFramePerf) / 1000)) * 60;
+  lastFramePerf = nowPerf;
+
   // ASCII Rain (5th visual effect)
   if (activeEffect === "ascii_matrix") {
     const targetDrops = 38;
@@ -478,7 +510,7 @@ function render() {
     ctx.font = `500 ${Math.round(13 * Math.max(0.8, starScale))}px "Cascadia Mono", Consolas, monospace`;
     ctx.textAlign = "center";
     for (const dr of asciiDrops) {
-      dr.y += dr.speed * boost;
+      dr.y += dr.speed * boost * dtScale;
       if (dr.y > H + 20) {
         dr.y = -16;
         dr.x = Math.random() * W;
@@ -567,15 +599,14 @@ function render() {
   }
 
   // Mini EQ bars in Now Playing badge + ASCII Clock & Telemetry HUD
-  const eqBars = $("npEq").children;
-  if (eqBars.length === 3) {
+  if (domNpEq && domNpEq.children.length === 3) {
+    const eqBars = domNpEq.children;
     eqBars[0].style.height = `${Math.max(4, Math.round(4 + audioState.bass * 10))}px`;
     eqBars[1].style.height = `${Math.max(4, Math.round(4 + audioState.mids * 10))}px`;
     eqBars[2].style.height = `${Math.max(4, Math.round(4 + audioState.highs * 10))}px`;
   }
 
   fpsSamples++;
-  const nowPerf = performance.now();
   if (nowPerf - fpsLastTs >= 500) {
     currentFps = Math.round((fpsSamples * 1000) / (nowPerf - fpsLastTs));
     fpsSamples = 0;
@@ -586,23 +617,27 @@ function render() {
     const s = Math.max(0, Math.floor(sec || 0));
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   };
-  if ($("asciiHud")) {
-    $("asciiHud").classList.toggle("hidden", !showHud);
+  if (domAsciiHud) {
+    domAsciiHud.classList.toggle("hidden", !showHud);
     if (showHud) {
       const b = (audioState.bass || 0).toFixed(2);
       const m = (audioState.mids || 0).toFixed(2);
       const h = (audioState.highs || 0).toFixed(2);
-      $("asciiHud").textContent = `[${fmtTime(songTime)}/${fmtTime(trackState.duration_sec)}] [B:${b} M:${m} H:${h}] [${currentFps}fps]`;
+      domAsciiHud.textContent = `[${fmtTime(songTime)}/${fmtTime(trackState.duration_sec)}] [B:${b} M:${m} H:${h}] [${currentFps}fps]`;
     }
   }
-  if ($("asciiClock")) {
-    $("asciiClock").classList.toggle("hidden", !showClock);
+  if (domAsciiClock) {
+    domAsciiClock.classList.toggle("hidden", !showClock);
     if (showClock) {
       const dt = new Date();
-      const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-      const hh = String(dt.getHours()).padStart(2, "0");
-      const mm = String(dt.getMinutes()).padStart(2, "0");
-      $("asciiClock").textContent = `${hh}:${mm} · ${days[dt.getDay()]} ${dt.getDate()}`;
+      const clockKey = `${dt.getHours()}:${dt.getMinutes()}:${dt.getDate()}`;
+      if (clockKey !== lastClockKey) {
+        lastClockKey = clockKey;
+        const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+        const hh = String(dt.getHours()).padStart(2, "0");
+        const mm = String(dt.getMinutes()).padStart(2, "0");
+        domAsciiClock.textContent = `${hh}:${mm} · ${days[dt.getDay()]} ${dt.getDate()}`;
+      }
     }
   }
 
@@ -657,22 +692,30 @@ function connectWS() {
     } else if (msg.type === "tick") {
       const d = msg.data;
       audioState = d.audio || audioState;
-      syncOffsetMs = d.sync_offset_ms || 0;
+      const prevOffsetMs = syncOffsetMs;
+      const tickOffsetMs = d.sync_offset_ms || 0;
+      if (performance.now() - lastThemeSetAt > 600) {
+        syncOffsetMs = tickOffsetMs;
+      }
+      if (syncOffsetMs !== prevOffsetMs && lastTrackId === (d.track?.track_id || "")) {
+        resetVisualTimeline();
+      }
       demoMode = !!d.demo_mode;
-      wallpaperAttached = !!d.wallpaper_attached || isWallpaperQuery;
-      if (d.theme && d.theme !== activeTheme && (performance.now() - lastThemeSetAt > 600)) {
+      wallpaperAttached = !!d.wallpaper_attached;
+      const syncLocal = performance.now() - lastThemeSetAt > 600;
+      if (d.theme && d.theme !== activeTheme && syncLocal) {
         activeTheme = d.theme;
       }
-      if (d.font_family && d.font_family !== activeFont && (performance.now() - lastThemeSetAt > 600)) {
+      if (d.font_family && d.font_family !== activeFont && syncLocal) {
         activeFont = d.font_family;
       }
-      if (d.effect_style && d.effect_style !== activeEffect && (performance.now() - lastThemeSetAt > 600)) {
+      if (d.effect_style && d.effect_style !== activeEffect && syncLocal) {
         activeEffect = d.effect_style;
       }
-      if (typeof d.star_scale === "number" && d.star_scale !== starScale && (performance.now() - lastThemeSetAt > 600)) {
+      if (typeof d.star_scale === "number" && d.star_scale !== starScale && syncLocal) {
         starScale = d.star_scale;
       }
-      if (d.display_mode && d.display_mode !== displayMode && (performance.now() - lastThemeSetAt > 600)) {
+      if (d.display_mode && d.display_mode !== displayMode && syncLocal) {
         displayMode = d.display_mode;
         $("modeWordBtn").classList.toggle("active", displayMode === "word");
         $("modeLineBtn").classList.toggle("active", displayMode === "line");
@@ -680,25 +723,26 @@ function connectWS() {
         $("sdLineBtn").classList.toggle("active", displayMode === "line");
         resetVisualTimeline();
       }
-      if (typeof d.run_on_startup === "boolean" && $("sdStartup") && (performance.now() - lastThemeSetAt > 600)) {
+      if (typeof d.run_on_startup === "boolean" && $("sdStartup") && syncLocal) {
         $("sdStartup").checked = d.run_on_startup;
       }
-      if (typeof d.exclusive_wallpaper_mode === "boolean" && $("sdExclusive") && (performance.now() - lastThemeSetAt > 600)) {
+      if (typeof d.exclusive_wallpaper_mode === "boolean" && $("sdExclusive") && syncLocal) {
         $("sdExclusive").checked = d.exclusive_wallpaper_mode;
       }
-      if (typeof d.show_clock === "boolean" && (performance.now() - lastThemeSetAt > 600)) {
+      if (typeof d.show_clock === "boolean" && syncLocal) {
         showClock = d.show_clock;
         if ($("sdClock")) $("sdClock").checked = showClock;
       }
-      if (typeof d.show_hud === "boolean" && (performance.now() - lastThemeSetAt > 600)) {
+      if (typeof d.show_hud === "boolean" && syncLocal) {
         showHud = d.show_hud;
         if ($("sdHud")) $("sdHud").checked = showHud;
       }
-      if (typeof d.auto_pause_fullscreen === "boolean") {
+      if (typeof d.auto_pause_fullscreen === "boolean" && syncLocal) {
         autoPauseFullscreen = d.auto_pause_fullscreen;
+        if ($("sdAutoPause")) $("sdAutoPause").checked = autoPauseFullscreen;
       }
-      pausedForFullscreen = false;
-      if (rafId === null) {
+      pausedForFullscreen = !!d.paused_for_fullscreen;
+      if (!pausedForFullscreen && rafId === null) {
         rafId = requestAnimationFrame(render);
       }
 
@@ -709,10 +753,15 @@ function connectWS() {
       if (tr.has_thumbnail && tr.track_id) {
         loadAlbumCover(tr.track_id);
       }
-      applyThemeUI();
+      const uiSig = `${activeTheme}|${activeFont}|${activeEffect}|${starScale}|${albumPalette.bg}|${albumPalette.fg}|${albumPalette.accent}`;
+      if (uiSig !== lastUiSig) {
+        lastUiSig = uiSig;
+        applyThemeUI();
+      }
       const trackChanged = tr.track_id !== lastTrackId;
       if (trackChanged) {
         lastTrackId = tr.track_id || "";
+        albumCoverLoading = "";
         if (!tr.has_thumbnail) {
           albumCoverCanvas = null;
           albumCoverTrackId = "";
@@ -756,11 +805,17 @@ function connectWS() {
       } else if (d.lyrics_status === "synced") {
         badge.textContent = "SYNCED";
         badge.className = "np-badge synced";
+      } else if (d.lyrics_status === "estimated") {
+        badge.textContent = "ESTIMATED";
+        badge.className = "np-badge";
       } else if (d.lyrics_status === "loading") {
         badge.textContent = "FETCHING";
         badge.className = "np-badge";
       } else if (d.lyrics_status === "not_found") {
         badge.textContent = "NO LYRICS";
+        badge.className = "np-badge";
+      } else if (d.lyrics_status === "error") {
+        badge.textContent = "RETRYING";
         badge.className = "np-badge";
       } else {
         badge.textContent = tr.is_playing ? "PLAYING" : "IDLE";
@@ -804,30 +859,48 @@ $("modeLineBtn").onclick = () => setDisplayMode("line");
 $("sdWordBtn").onclick = () => setDisplayMode("word");
 $("sdLineBtn").onclick = () => setDisplayMode("line");
 
-$("offsetMinusBtn").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 100 });
-$("offsetPlusBtn").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 100 });
-$("sdOffsetMinus").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 100 });
-$("sdOffsetPlus").onclick = () => sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 100 });
+function nudgeOffset(deltaMs) {
+  syncOffsetMs += deltaMs;
+  lastThemeSetAt = performance.now();
+  const label = `${syncOffsetMs >= 0 ? "+" : ""}${syncOffsetMs}ms`;
+  $("offsetVal").textContent = label;
+  $("sdOffsetVal").textContent = label;
+  resetVisualTimeline();
+  sendWS({ action: "set_offset", offset_ms: syncOffsetMs });
+  showToast(`Sync offset: ${label}`);
+}
+
+$("offsetMinusBtn").onclick = () => nudgeOffset(-100);
+$("offsetPlusBtn").onclick = () => nudgeOffset(100);
+$("sdOffsetMinus").onclick = () => nudgeOffset(-100);
+$("sdOffsetPlus").onclick = () => nudgeOffset(100);
 
 $("demoBtn").onclick = () => sendWS({ action: "toggle_demo", enabled: !demoMode });
 $("sdDemoBtn").onclick = () => sendWS({ action: "toggle_demo", enabled: !demoMode });
 
-async function toggleWallpaperAttach() {
-  if (wallpaperAttached) {
-    await fetch("/api/wallpaper/detach", { method: "POST" });
-    showToast("Desktop wallpaper restored!");
-  } else {
-    showToast("Attaching behind Windows desktop icons...");
-    const res = await fetch("/api/wallpaper/attach", { method: "POST" });
-    const data = await res.json();
-    if (data.ok) {
-      $("controlDock").classList.add("hidden");
-      resize();
-      setTimeout(resize, 160);
-      showToast("Attached as Live Desktop Wallpaper!");
+async function toggleWallpaperAttach(forceAction) {
+  const shouldDetach = forceAction === "detach" || (forceAction !== "attach" && wallpaperAttached);
+  try {
+    if (shouldDetach) {
+      const res = await fetch("/api/wallpaper/detach", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      showToast("Desktop wallpaper restored!");
     } else {
-      showToast("Could not attach: " + (data.error || "Unknown error"));
+      showToast("Attaching behind Windows desktop icons...");
+      const res = await fetch("/api/wallpaper/attach", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.ok) {
+        $("controlDock").classList.add("hidden");
+        resize();
+        setTimeout(resize, 160);
+        showToast("Attached as Live Desktop Wallpaper!");
+      } else {
+        showToast("Could not attach: " + (data.error || "Unknown error"));
+      }
     }
+  } catch (err) {
+    showToast("Wallpaper action failed: " + (err.message || "Disconnected"));
   }
 }
 
@@ -955,31 +1028,44 @@ function runPaletteCommand(raw) {
   const cmd = parts[0];
   const arg = parts[1];
   if (!cmd) return;
-  if (cmd === "theme" && ["monochrome", "album_full", "album_lyrics", "album_cover"].includes(arg)) {
-    activeTheme = arg; lastThemeSetAt = performance.now(); applyThemeUI();
-    sendWS({ action: "set_theme", theme: arg }); showToast(`Theme: ${arg}`);
-  } else if (cmd === "effect" && ["shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"].includes(arg)) {
-    activeEffect = arg; lastThemeSetAt = performance.now(); applyThemeUI();
-    sendWS({ action: "set_effect", effect_style: arg }); showToast(`Effect: ${arg}`);
-  } else if (cmd === "font" && ["cormorant", "playfair", "sans", "mono"].includes(arg)) {
-    activeFont = arg; lastThemeSetAt = performance.now(); applyThemeUI();
-    sendWS({ action: "set_font", font_family: arg }); showToast(`Font: ${arg}`);
-  } else if (cmd === "mode" && ["word", "line"].includes(arg)) {
-    setDisplayMode(arg);
+  const themes = ["monochrome", "album_full", "album_lyrics", "album_cover"];
+  const effects = ["shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"];
+  const fonts = ["cormorant", "playfair", "sans", "mono"];
+  if (cmd === "theme") {
+    const next = themes.includes(arg) ? arg : themes[(themes.indexOf(activeTheme) + 1) % themes.length];
+    activeTheme = next; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_theme", theme: next }); showToast(`Theme: ${next}`);
+  } else if (cmd === "effect") {
+    const next = effects.includes(arg) ? arg : effects[(effects.indexOf(activeEffect) + 1) % effects.length];
+    activeEffect = next; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_effect", effect_style: next }); showToast(`Effect: ${next}`);
+  } else if (cmd === "font") {
+    const next = fonts.includes(arg) ? arg : fonts[(fonts.indexOf(activeFont) + 1) % fonts.length];
+    activeFont = next; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_font", font_family: next }); showToast(`Font: ${next}`);
+  } else if (cmd === "mode") {
+    setDisplayMode(["word", "line"].includes(arg) ? arg : (displayMode === "word" ? "line" : "word"));
   } else if (cmd === "offset" && arg !== undefined && !isNaN(parseInt(arg, 10))) {
-    sendWS({ action: "set_offset", offset_ms: parseInt(arg, 10) });
+    const nextOff = parseInt(arg, 10);
+    nudgeOffset(nextOff - syncOffsetMs);
   } else if (cmd === "clock") {
     showClock = !showClock; lastThemeSetAt = performance.now();
+    if ($("sdClock")) $("sdClock").checked = showClock;
     sendWS({ action: "set_clock", enabled: showClock });
+    showToast(showClock ? "Desktop clock ON" : "Desktop clock OFF");
   } else if (cmd === "hud") {
     showHud = !showHud; lastThemeSetAt = performance.now();
+    if ($("sdHud")) $("sdHud").checked = showHud;
     sendWS({ action: "set_hud", enabled: showHud });
+    showToast(showHud ? "Telemetry HUD ON" : "Telemetry HUD OFF");
   } else if (cmd === "demo") {
     sendWS({ action: "toggle_demo", enabled: !demoMode });
   } else if (cmd === "refetch") {
     sendWS({ action: "refetch_lyrics" }); showToast("Refreshing lyrics...");
-  } else if (cmd === "wallpaper" || cmd === "detach") {
-    toggleWallpaperAttach();
+  } else if (cmd === "wallpaper" || cmd === "attach") {
+    toggleWallpaperAttach("attach");
+  } else if (cmd === "detach") {
+    toggleWallpaperAttach("detach");
   } else {
     showToast(`Unknown command: ${cmd}`);
   }
@@ -987,10 +1073,12 @@ function runPaletteCommand(raw) {
 
 if ($("cmdInput")) {
   $("cmdInput").addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
     if (e.key === "Enter") {
       runPaletteCommand(e.target.value);
       toggleCmdPalette(false);
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" || (e.ctrlKey && k === "k")) {
+      e.preventDefault();
       toggleCmdPalette(false);
     }
     e.stopPropagation();
@@ -998,12 +1086,26 @@ if ($("cmdInput")) {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (document.activeElement === $("cmdInput")) return;
   const k = e.key.toLowerCase();
-  if (e.key === "/" || (e.ctrlKey && k === "k")) {
+  const palOpen = $("cmdPalette") && !$("cmdPalette").classList.contains("hidden");
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !palOpen) {
+    e.preventDefault();
+    toggleCmdPalette(true);
+    return;
+  }
+  if (e.ctrlKey && !e.altKey && !e.metaKey && k === "k") {
     e.preventDefault();
     toggleCmdPalette();
-  } else if (k === "h") {
+    return;
+  }
+  if (document.activeElement === $("cmdInput") || palOpen) {
+    if (e.key === "Escape") toggleCmdPalette(false);
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (k === "h" && !isWallpaperQuery) {
+    clearTimeout(hideTimer);
     $("controlDock").classList.toggle("hidden");
   } else if (k === "t") {
     const order = ["monochrome", "album_full", "album_lyrics", "album_cover"];
@@ -1021,11 +1123,13 @@ window.addEventListener("keydown", (e) => {
     setDisplayMode(displayMode === "word" ? "line" : "word");
   } else if (k === "c") {
     showClock = !showClock; lastThemeSetAt = performance.now();
+    if ($("sdClock")) $("sdClock").checked = showClock;
     sendWS({ action: "set_clock", enabled: showClock });
+    showToast(showClock ? "Desktop clock ON" : "Desktop clock OFF");
   } else if (e.key === "[") {
-    sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 50 });
+    nudgeOffset(-50);
   } else if (e.key === "]") {
-    sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 50 });
+    nudgeOffset(50);
   } else if (e.key === " ") {
     e.preventDefault();
     sendWS({ action: "toggle_demo", enabled: !demoMode });

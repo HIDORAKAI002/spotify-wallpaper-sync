@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify Wallpaper Sync</title>
+  <script>
+    if (location.search.indexOf("wallpaper=1") !== -1) document.title = "SWS::WallpaperLayer";
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
@@ -13,8 +16,8 @@
   <canvas id="stage"></canvas>
 
   <!-- Minimal ASCII Clock & Telemetry HUD -->
-  <div class="ascii-clock hidden" id="asciiClock">00:00 · MON</div>
-  <div class="ascii-hud" id="asciiHud">[00:00/00:00] [B:0.00 M:0.00 H:0.00] [60fps]</div>
+  <div class="ascii-clock hidden" id="asciiClock">00:00 · MON 1</div>
+  <div class="ascii-hud hidden" id="asciiHud">[00:00/00:00] [B:0.00 M:0.00 H:0.00] [60fps]</div>
 
   <!-- Subtle bottom-left Now Playing badge -->
   <div class="now-playing" id="nowPlaying">
@@ -59,10 +62,10 @@
 
     <div class="sd-section">
       <div class="sd-label">Theme</div>
-      <div class="sd-theme-list">
+      <div class="sd-grid">
         <button class="sd-choice active" data-theme="monochrome">Monochrome</button>
         <button class="sd-choice" data-theme="album_full">Album Colors</button>
-        <button class="sd-choice" data-theme="album_lyrics">Black + Album Lyrics</button>
+        <button class="sd-choice" data-theme="album_lyrics">Album Lyrics</button>
         <button class="sd-choice" data-theme="album_cover">Album Cover</button>
       </div>
     </div>
@@ -119,8 +122,12 @@
         <span>Desktop clock overlay</span>
       </label>
       <label class="sd-toggle" style="margin-top: 6px;">
-        <input type="checkbox" id="sdHud" checked />
+        <input type="checkbox" id="sdHud" />
         <span>ASCII telemetry HUD</span>
+      </label>
+      <label class="sd-toggle" style="margin-top: 6px;">
+        <input type="checkbox" id="sdAutoPause" />
+        <span>Pause when another app is fullscreen</span>
       </label>
       <label class="sd-toggle" style="margin-top: 6px;">
         <input type="checkbox" id="sdStartup" />
@@ -143,7 +150,7 @@
   <div class="cmd-palette hidden" id="cmdPalette">
     <div class="cmd-input-row">
       <span class="cmd-prompt">&gt;</span>
-      <input type="text" id="cmdInput" placeholder="theme | effect | font | offset -100 | clock | hud | demo | refetch" autocomplete="off" />
+      <input type="text" id="cmdInput" placeholder="theme | effect | font | mode | offset -100 | clock | hud | demo | refetch" autocomplete="off" />
     </div>
     <div class="cmd-hint">Enter to run · Esc to close · Keys: [T]heme [E]ffect [M]ode [C]lock [H]ide dock</div>
   </div>

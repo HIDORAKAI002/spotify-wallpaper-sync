@@ -35,6 +35,20 @@ PORT = 8787
 VALID_THEMES = {"monochrome", "album_full", "album_lyrics", "album_cover"}
 VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
 VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"}
+
+
+def _attach_parent_console():
+    """Allows Windows GUI (--windowed) EXEs to print CLI output to the calling terminal."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        if k32.AttachConsole(-1):
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    except Exception:
+        pass
 DEMO_PALETTE = {
     "bg": "#0b091a",
     "fg": "#ebe8ff",
@@ -146,14 +160,11 @@ class WallpaperSyncServer:
         if not self.ws_clients:
             return
         raw = json.dumps(msg)
-        dead = []
-        for ws in list(self.ws_clients):
-            try:
-                await ws.send_str(raw)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.ws_clients.discard(ws)
+        clients = list(self.ws_clients)
+        results = await asyncio.gather(*(ws.send_str(raw) for ws in clients), return_exceptions=True)
+        for ws, res in zip(clients, results):
+            if isinstance(res, Exception):
+                self.ws_clients.discard(ws)
 
     def _active_payload(self) -> dict:
         if self.demo_mode:
@@ -198,17 +209,26 @@ class WallpaperSyncServer:
     async def media_and_telemetry_loop(self):
         last_media_poll = 0.0
         last_exclusive_check = 0.0
+        last_fs_check = 0.0
+        loop = asyncio.get_running_loop()
         if self.exclusive_wallpaper_mode:
-            kill_competing_wallpapers()
+            await loop.run_in_executor(None, kill_competing_wallpapers)
         while True:
             try:
                 now = time.monotonic()
                 if self.exclusive_wallpaper_mode and (now - last_exclusive_check >= 2.5):
                     last_exclusive_check = now
-                    kill_competing_wallpapers()
+                    await loop.run_in_executor(None, kill_competing_wallpapers)
+                if self.auto_pause_fullscreen and (now - last_fs_check >= 1.0):
+                    last_fs_check = now
+                    self.paused_for_fullscreen = await loop.run_in_executor(
+                        None, is_fullscreen_app_active, self.host.attached_hwnd, self.host.own_pids
+                    )
+                elif not self.auto_pause_fullscreen:
+                    self.paused_for_fullscreen = False
+
                 if now - last_media_poll >= 0.12:
                     last_media_poll = now
-                    self.paused_for_fullscreen = False
                     try:
                         snap = await asyncio.wait_for(self.media.poll(), timeout=3.5)
                     except asyncio.TimeoutError:
@@ -232,7 +252,7 @@ class WallpaperSyncServer:
 
                 if self.ws_clients:
                     if self.host.is_attached and not self.paused_for_fullscreen:
-                        mouse = self.mouse_bridge.poll(self.host.attached_hwnd)
+                        mouse = await loop.run_in_executor(None, self.mouse_bridge.poll, self.host.attached_hwnd)
                         near = bool(mouse["on_desktop"] and mouse["near_arrow"])
                         if (mouse["on_desktop"] and mouse["clicked"]) or near or self._last_near_arrow:
                             await self.broadcast({"type": "desktop_mouse", "data": mouse})
@@ -260,7 +280,14 @@ class WallpaperSyncServer:
             pass
 
 
-app_state = WallpaperSyncServer()
+app_state: WallpaperSyncServer | None = None
+
+
+def get_app_state() -> WallpaperSyncServer:
+    global app_state
+    if app_state is None:
+        app_state = WallpaperSyncServer()
+    return app_state
 
 
 async def index_handler(_req):
@@ -334,6 +361,9 @@ async def ws_handler(req):
                 snap = app_state.media.snapshot()
                 tid = snap.get("track_id", "")
                 if tid and not app_state.demo_mode:
+                    app_state.current_lyrics = {"status": "loading", "lines": [], "words": []}
+                    await app_state.broadcast({"type": "lyrics", "track_id": tid, "data": app_state.current_lyrics})
+                    await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
                     if app_state._lyrics_task and not app_state._lyrics_task.done():
                         app_state._lyrics_task.cancel()
                     app_state._lyrics_task = asyncio.create_task(
@@ -381,8 +411,9 @@ async def ws_handler(req):
 
 
 async def api_attach(_req):
+    url = f"http://127.0.0.1:{PORT}?wallpaper=1"
     res = await asyncio.get_running_loop().run_in_executor(
-        None, app_state.host.attach_existing, "Spotify Wallpaper Sync", 4.0
+        None, app_state.host.attach_existing, "SWS::WallpaperLayer", 8.0, url
     )
     return web.json_response(res)
 
@@ -401,7 +432,7 @@ async def api_launch(req):
 
 
 async def api_detach(_req):
-    res = app_state.host.detach()
+    res = await asyncio.get_running_loop().run_in_executor(None, app_state.host.detach)
     return web.json_response(res)
 
 
@@ -418,55 +449,55 @@ async def api_thumbnail(_req):
 
 
 async def api_shutdown(_req):
-    if app_state._stop_event is not None:
+    if app_state and app_state._stop_event is not None:
         app_state._stop_event.set()
     return web.json_response({"ok": True})
 
 
 async def on_startup(app):
-    app_state._loop = asyncio.get_running_loop()
-    app_state.audio.start()
-    app["loop_task"] = asyncio.create_task(app_state.media_and_telemetry_loop())
+    st = get_app_state()
+    st._loop = asyncio.get_running_loop()
+    st.audio.start()
+    app["loop_task"] = asyncio.create_task(st.media_and_telemetry_loop())
 
     def _quit_all():
-        app_state.audio.stop()
-        app_state.host.detach()
-        if app_state._loop and app_state._stop_event:
-            app_state._loop.call_soon_threadsafe(app_state._stop_event.set)
-        # Fallback watchdog if event loop takes > 2s to wind down
-        t = threading.Timer(2.0, lambda: os._exit(0))
+        st.audio.stop()
+        st.host.detach()
+        if st._loop and st._stop_event:
+            st._loop.call_soon_threadsafe(st._stop_event.set)
+        t = threading.Timer(3.0, lambda: os._exit(0))
         t.daemon = True
         t.start()
 
     def _open_live_settings():
-        if app_state._loop:
-            asyncio.run_coroutine_threadsafe(app_state.broadcast({"type": "open_settings"}), app_state._loop)
+        if st._loop:
+            asyncio.run_coroutine_threadsafe(st.broadcast({"type": "open_settings"}), st._loop)
 
     def _tray_set_theme(t: str):
         if t in VALID_THEMES:
-            app_state.theme = t
-            app_state._save_settings()
-            if app_state._loop:
+            st.theme = t
+            st._save_settings()
+            if st._loop:
                 asyncio.run_coroutine_threadsafe(
-                    app_state.broadcast({"type": "tick", "data": app_state._active_payload()}),
-                    app_state._loop,
+                    st.broadcast({"type": "tick", "data": st._active_payload()}),
+                    st._loop,
                 )
 
     def _tray_set_effect(ef: str):
         if ef in VALID_EFFECTS:
-            app_state.effect_style = ef
-            app_state._save_settings()
-            if app_state._loop:
+            st.effect_style = ef
+            st._save_settings()
+            if st._loop:
                 asyncio.run_coroutine_threadsafe(
-                    app_state.broadcast({"type": "tick", "data": app_state._active_payload()}),
-                    app_state._loop,
+                    st.broadcast({"type": "tick", "data": st._active_payload()}),
+                    st._loop,
                 )
 
     tray = WallpaperTray(
-        on_preview=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
-        on_wallpaper=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}?wallpaper=1", wallpaper_mode=True),
+        on_preview=lambda: st.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
+        on_wallpaper=lambda: st.host.launch_window(f"http://127.0.0.1:{PORT}?wallpaper=1", wallpaper_mode=True),
         on_settings=_open_live_settings,
-        on_detach=app_state.host.detach,
+        on_detach=st.host.detach,
         on_quit=_quit_all,
         on_set_theme=_tray_set_theme,
         on_set_effect=_tray_set_effect,
@@ -475,10 +506,18 @@ async def on_startup(app):
     app["tray"] = tray
 
 
-async def on_cleanup(app):
+async def on_shutdown(app):
+    """Close open WebSockets first so aiohttp doesn't stall 60s waiting in cleanup."""
+    st = get_app_state()
     tray = app.get("tray")
     if tray:
         tray.stop()
+    for ws in list(st.ws_clients):
+        try:
+            await ws.close()
+        except Exception:
+            pass
+    st.ws_clients.clear()
     t = app.get("loop_task")
     if t and not t.done():
         t.cancel()
@@ -486,16 +525,19 @@ async def on_cleanup(app):
             await t
         except asyncio.CancelledError:
             pass
-    if app_state._lyrics_task and not app_state._lyrics_task.done():
-        app_state._lyrics_task.cancel()
-    app_state.audio.stop()
-    app_state.host.detach()
+    if st._lyrics_task and not st._lyrics_task.done():
+        st._lyrics_task.cancel()
+    st.audio.stop()
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, st.host.detach)
+    st.host.close_preview()
 
 
 def create_app():
+    get_app_state()
     app = web.Application()
     app.on_startup.append(on_startup)
-    app.on_cleanup.append(on_cleanup)
+    app.on_shutdown.append(on_shutdown)
     app.router.add_get("/", index_handler)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/api/state", api_state)
@@ -518,21 +560,22 @@ def _stop_existing_instance():
         urllib.request.urlopen(req, timeout=2.0).read()
     except Exception:
         pass
-    # Wait up to 1.8s for port 8787 to clear
-    for _ in range(18):
+    # Wait up to 2.5s for previous instance to close WebSockets & release port
+    for _ in range(25):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.settimeout(0.15)
             if s.connect_ex(("127.0.0.1", PORT)) != 0:
                 return
         time.sleep(0.1)
-    # Fallback: force-terminate older process listening on PORT (hidden window)
+    # Fallback: terminate ONLY verified SpotifyWallpaperSync / Python server owning PORT
     try:
         import subprocess
         subprocess.run(
             [
                 "powershell", "-NoProfile", "-Command",
                 f"$c = Get-NetTCPConnection -LocalPort {PORT} -State Listen -ErrorAction SilentlyContinue; "
-                "if ($c) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }",
+                "if ($c) { foreach ($row in $c) { $p = Get-Process -Id $row.OwningProcess -ErrorAction SilentlyContinue; "
+                "if ($p -and $p.ProcessName -match 'SpotifyWallpaperSync|python') { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } } }",
             ],
             creationflags=0x08000000,
             timeout=4,
@@ -543,19 +586,20 @@ def _stop_existing_instance():
 
 
 async def _serve(url: str, wallpaper_arg: bool, no_window: bool):
-    app_state._stop_event = asyncio.Event()
+    st = get_app_state()
+    st._stop_event = asyncio.Event()
     runner = web.AppRunner(create_app())
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", PORT)
     await site.start()
 
     if not no_window:
-        t = threading.Timer(0.9, app_state.host.launch_window, args=(url, wallpaper_arg))
+        t = threading.Timer(0.9, st.host.launch_window, args=(url, wallpaper_arg))
         t.daemon = True
         t.start()
 
     try:
-        await app_state._stop_event.wait()
+        await st._stop_event.wait()
     finally:
         await runner.cleanup()
 
@@ -594,6 +638,18 @@ def _cli_arg_value(flag: str) -> str | None:
 
 
 if __name__ == "__main__":
+    _attach_parent_console()
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print("Spotify Wallpaper Sync CLI")
+        print("  --wallpaper        Launch live wallpaper behind desktop icons")
+        print("  --no-window        Start background server + tray without opening a window")
+        print("  --theme <name>     monochrome | album_full | album_lyrics | album_cover")
+        print("  --effect <name>    shooting_star | constellation | beat_pulse | minimal_drift | ascii_matrix")
+        print("  --doctor           Print ASCII subsystem health table")
+        print("  --status           Print live /api/state JSON")
+        print("  --detach           Detach wallpaper and restore desktop")
+        print("  --quit             Stop running instance cleanly")
+        sys.exit(0)
     if "--doctor" in sys.argv:
         _run_doctor()
         sys.exit(0)
@@ -619,20 +675,27 @@ if __name__ == "__main__":
             print(json.dumps({"ok": False, "error": str(e)}))
         sys.exit(0)
 
+    # Single-instance OS mutex + stop prior server cleanly before instantiating WallpaperSyncServer
+    _mutex_handle = None
+    if sys.platform == "win32":
+        import ctypes
+        _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\SpotifyWallpaperSync_ServerMutex")
+
+    _stop_existing_instance()
+    st = get_app_state()
+
     theme_arg = _cli_arg_value("--theme")
     if theme_arg in VALID_THEMES:
-        app_state.theme = theme_arg
-        app_state._save_settings()
+        st.theme = theme_arg
+        st._save_settings()
     effect_arg = _cli_arg_value("--effect")
     if effect_arg in VALID_EFFECTS:
-        app_state.effect_style = effect_arg
-        app_state._save_settings()
+        st.effect_style = effect_arg
+        st._save_settings()
 
     wallpaper_arg = "--wallpaper" in sys.argv
     no_window = "--no-window" in sys.argv
     url = f"http://127.0.0.1:{PORT}" + ("?wallpaper=1" if wallpaper_arg else "")
-
-    _stop_existing_instance()
 
     print(f"Spotify Wallpaper Sync running at {url}")
     try:

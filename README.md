@@ -25,7 +25,7 @@
 | Feature | What It Does |
 | :--- | :--- |
 | 🎯 **Zero-API Live Sync** | Reads active track, album cover, and timestamps directly from Windows Media Controls (works with **Spotify**, **YouTube**, and **Chrome/Edge**) |
-| 🌠 **5 Visual Effects (60 FPS)** | Switch between **Shooting Stars**, **Aurora Waves**, **Ember Sparks**, **Vinyl Rings**, and **ASCII Rain** (`ascii_matrix`) |
+| 🌠 **5 Visual Effects (60 FPS)** | Switch between **Shooting Star**, **Constellation**, **Beat Pulse**, **Minimal Drift**, and **ASCII Rain** (`ascii_matrix`) |
 | 🌬️ **Breath-Aware & Offset Memory** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/), pauses naturally on punctuation, and remembers per-track sync offsets |
 | 🎨 **Album-Art Color Themes** | Extracts dominant & vibrant colors from the playing song's cover art in real time |
 | 🎧 **Zero-Mic Audio Reactivity** | Captures system output via Windows WASAPI loopback for live EQ bars and beat-reactive glow |
@@ -41,6 +41,7 @@ Switch everything on the fly without restarting:
 - 🖤 **Monochrome** — Pure `#000000` AMOLED black with crisp white typography and star trails
 - 🌈 **Album Colors** — Deepened album-art background, tinted UI badge, and vibrant cover-matched lyrics
 - ✨ **Black + Album Lyrics** — Pure `#000000` background with album-colored lyrics and beat-reactive glow
+- 🖼️ **Album Cover** — Softly blurred, dimmed live song album artwork directly behind your lyrics
 
 Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star & Trail Size** (`0.5x – 2.5x`), **Word / Phrase Mode**, **Sync Offset** (`±100ms`), and **Demo Mode** from the desktop drawer or System Tray.
 
@@ -69,7 +70,7 @@ That downloads the latest EXE, adds shortcuts, and registers the **`spotifysync`
 1. Clone or download the repo and double-click **`installer/Setup.bat`**.
 2. It installs `SpotifyWallpaperSync.exe` to `%LOCALAPPDATA%\SpotifyWallpaperSync\`, adds Start Menu & Desktop shortcuts, and optionally enables Windows startup.
 
-### Option 2: Standalone `.exe` *(No Python Required)*
+### Option 3: Standalone `.exe` *(No Python Required)*
 
 1. Download **`SpotifyWallpaperSync.exe`** from [**Releases (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0).
 2. Double-click `SpotifyWallpaperSync.exe` for the preview window, or launch directly behind your icons:
@@ -80,7 +81,7 @@ That downloads the latest EXE, adds shortcuts, and registers the **`spotifysync`
 
 See [**GUIDE.md**](GUIDE.md) for the complete walkthrough of every theme, visual effect, shortcut, and setting.
 
-### Option 2: Run from Source
+### Option 4: Run from Source
 
 ```bash
 git clone https://github.com/HIDORAKAI002/spotify-wallpaper-sync.git
@@ -102,7 +103,7 @@ python server.py --wallpaper
 | `spotify_media.py` | WinRT GSMTC session tracker, timeline anchoring, async Pillow median-cut palette extraction |
 | `lyrics_engine.py` | LRCLIB exact + fuzzy lyric fetcher, local JSON cache, punctuation-aware LRC parser |
 | `audio_analyzer.py` | Windows WASAPI loopback capture + NumPy FFT band energy & beat detection |
-| `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, borderless F11 host, `DesktopMouseBridge` |
+| `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, verified browser host (`SWS::WallpaperLayer`), `DesktopMouseBridge` |
 | `tray_icon.py` | `pystray` Windows System Tray menu for live settings and clean desktop restore |
 | `static/` | 60 FPS HTML5 Canvas renderer (`wallpaper.js`), AMOLED UI & settings drawer (`index.html`, `styles.css`) |
 
@@ -110,7 +111,7 @@ python server.py --wallpaper
 
 ```bash
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --name SpotifyWallpaperSync ^
+pyinstaller --noconfirm --onefile --windowed --icon "assets\logo.ico" --name SpotifyWallpaperSync ^
   --add-data "static;static" ^
   --collect-all winrt ^
   --hidden-import pyaudiowpatch ^

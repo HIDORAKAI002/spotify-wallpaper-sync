@@ -6,18 +6,24 @@ Everything you need to install, customize, and master **Spotify Wallpaper Sync**
 
 ## 1. Installation Options
 
-### A. One-Click Installer (`installer/Setup.bat`)
+### A. 1-Line PowerShell Installer + `spotifysync` CLI *(Recommended)*
+Open PowerShell and run:
+```powershell
+irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/installer/install.ps1 | iex
+```
+Update anytime with `spotifysync update`, or check diagnostics with `spotifysync --doctor`.
+
+### B. Scoop *(2 Commands)*
+```powershell
+scoop bucket add spotifysync https://github.com/HIDORAKAI002/spotify-wallpaper-sync
+scoop install spotify-wallpaper-sync
+```
+
+### C. Local Installer (`installer/Setup.bat`)
 1. Download or clone the repository, then open the `installer/` folder and double-click **`Setup.bat`**.
-2. The installer automatically:
-   - Installs `SpotifyWallpaperSync.exe` into `%LOCALAPPDATA%\SpotifyWallpaperSync\` (downloads the latest release from GitHub if `dist\SpotifyWallpaperSync.exe` isn't present locally).
-   - Creates **Start Menu** shortcuts (`Spotify Wallpaper Sync`, `Spotify Wallpaper Sync (Live Wallpaper)`, and `Uninstall Spotify Wallpaper Sync`).
-   - Optionally creates a **Desktop shortcut** and enables **Run on Windows startup**.
+2. Installs `SpotifyWallpaperSync.exe` into `%LOCALAPPDATA%\SpotifyWallpaperSync\`, adds **Start Menu** & **Desktop** shortcuts, registers `spotifysync`, and optionally enables Windows startup.
 
-### B. Standalone `.exe`
-1. Download `SpotifyWallpaperSync.exe` from [**Releases**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/latest).
-2. Double-click to open the preview window, or run `SpotifyWallpaperSync.exe --wallpaper` to attach straight behind your desktop icons.
-
-### C. Run from Source (Python 3.10+)
+### D. Standalone `.exe` & Source (Python 3.10+)
 ```bash
 git clone https://github.com/HIDORAKAI002/spotify-wallpaper-sync.git
 cd "spotify-wallpaper-sync"
@@ -41,6 +47,7 @@ The app reads the playing song's cover art via Windows Media Controls and extrac
 - **Monochrome**: Pure `#000000` AMOLED black background with crisp white typography and trails.
 - **Album Colors**: Deepened album-art background with a subtle radial glow, tinted Now Playing badge/EQ, and album-colored lyrics.
 - **Black + Album Lyrics**: Pure `#000000` background paired with album-colored lyrics and a soft beat-reactive glow.
+- **Album Cover**: Blurred, darkened live song album cover behind your lyrics.
 
 ---
 
@@ -87,8 +94,8 @@ Switch between 5 60-FPS Canvas effects from the **Visual Effect** grid in the se
 - **Quit & Restore Desktop** *(cleanly un-parents the wallpaper, repaints Windows desktop, and exits)*
 
 ### Keyboard Shortcuts & ASCII Command Palette (Preview Window)
-- `/` or `Ctrl+K`: Open the **ASCII Command Palette** (`theme album_full`, `effect ascii_matrix`, `font mono`, `offset -100`, `clock`, `hud`, `demo`, `refetch`, `wallpaper`, `detach`).
-- `T`: Cycle Theme (`Monochrome` → `Album Colors` → `Black + Album Lyrics`).
+- `/` or `Ctrl+K`: Open the **ASCII Command Palette** (`theme [monochrome|album_full|album_lyrics|album_cover]`, `effect [shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix]`, `font`, `mode [word|line]`, `offset -100`, `clock`, `hud`, `demo`, `refetch`, `wallpaper`, `detach`).
+- `T`: Cycle Theme (`Monochrome` → `Album Colors` → `Black + Album Lyrics` → `Album Cover`).
 - `E`: Cycle Visual Effect (`Shooting Star` → `Constellation` → `Beat Pulse` → `Minimal Drift` → `ASCII Rain`).
 - `M`: Toggle `Word` / `Phrase` mode.
 - `C`: Toggle Desktop Clock overlay.
@@ -99,9 +106,9 @@ Switch between 5 60-FPS Canvas effects from the **Visual Effect** grid in the se
 
 ### CLI Flags & Self-Diagnostics
 - `SpotifyWallpaperSync.exe` — Opens preview window.
-- `SpotifyWallpaperSync.exe --wallpaper` — Attaches directly behind desktop icons in borderless F11 mode.
+- `SpotifyWallpaperSync.exe --wallpaper` — Attaches directly behind desktop icons (borderless desktop surface, no F11 fullscreen prompt).
 - `SpotifyWallpaperSync.exe --no-window` — Starts the backend server & tray icon without opening a browser window.
-- `SpotifyWallpaperSync.exe --theme <monochrome|album_full|album_lyrics>` — Launch with a specific theme.
+- `SpotifyWallpaperSync.exe --theme <monochrome|album_full|album_lyrics|album_cover>` — Launch with a specific theme.
 - `SpotifyWallpaperSync.exe --effect <shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix>` — Launch with a specific visual effect.
 - `SpotifyWallpaperSync.exe --status` — Prints live JSON state from the running instance.
 - `SpotifyWallpaperSync.exe --detach` — Detaches the active wallpaper without stopping the server.

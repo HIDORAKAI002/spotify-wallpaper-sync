@@ -68,7 +68,7 @@ def _extract_palette_from_bytes(raw_bytes: bytes) -> dict:
         vibrant = max(candidates, key=lambda c: c[3] * (0.4 + 0.6 * (1.0 - abs(c[2] - 0.5))))
         _, vib_h, _, vib_s, vib_rgb = vibrant
 
-        bg_s = min(0.65, max(0.18, dom_s * 0.85))
+        bg_s = min(0.65, max(0.18, dom_s * 0.85)) if dom_s > 0.08 else 0.0
         bg_hex = _hsl_to_hex(dom_h, bg_s, 0.09)
 
         fg_s = min(0.35, vib_s * 0.45)
@@ -183,6 +183,8 @@ class SpotifyMediaTracker:
                 if self._empty_polls >= 10:
                     self._manager = None
                     self._empty_polls = 0
+                if self._palette_task and not self._palette_task.done():
+                    self._palette_task.cancel()
                 self.title = ""
                 self.artist = ""
                 self.album = ""
@@ -190,7 +192,11 @@ class SpotifyMediaTracker:
                 self.duration_sec = 0.0
                 self.is_playing = False
                 self._anchor_pos_sec = 0.0
+                self._last_raw_pos = -1.0
+                self._last_lut_ts = 0.0
                 self._palette_track_id = ""
+                self.thumbnail_bytes = None
+                self.thumbnail_track_id = ""
                 self.palette = dict(DEFAULT_PALETTE)
                 return self.snapshot()
             self._empty_polls = 0
@@ -234,6 +240,14 @@ class SpotifyMediaTracker:
             was_playing = self.is_playing
             cur_est = self.position_sec
 
+            if playing and not was_playing and tl and tl.last_updated_time:
+                try:
+                    lut_delta = (datetime.datetime.now(datetime.timezone.utc) - tl.last_updated_time).total_seconds()
+                    if lut_delta > 2.5 and abs(raw_pos - self._anchor_pos_sec) < 0.2:
+                        adjusted_pos = raw_pos
+                except Exception:
+                    pass
+
             self.title = new_title
             self.artist = new_artist
             self.album = new_album
@@ -250,6 +264,8 @@ class SpotifyMediaTracker:
                 self._anchor_wall_ts = now_mono
 
             if track_changed:
+                if self._palette_task and not self._palette_task.done():
+                    self._palette_task.cancel()
                 self.palette = dict(DEFAULT_PALETTE)
                 self.thumbnail_bytes = None
                 self.thumbnail_track_id = ""

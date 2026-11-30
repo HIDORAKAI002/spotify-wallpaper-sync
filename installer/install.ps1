@@ -15,8 +15,8 @@ Write-Host "|  Spotify Wallpaper Sync :: Quick Install |" -ForegroundColor White
 Write-Host "+------------------------------------------+" -ForegroundColor Cyan
 Write-Host ""
 
-# Stop any running instance cleanly
-try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 2 | Out-Null } catch {}
+# Stop any running instance cleanly so WorkerW/Progman restores first
+try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } catch {}
 Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
@@ -24,11 +24,16 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
 
-# 1. Copy local EXE if running from repo, otherwise download latest from GitHub Releases
-$LocalExe = if ($PSScriptRoot) { Join-Path (Split-Path $PSScriptRoot -Parent) "dist\$ExeName" } else { "" }
-if ($LocalExe -and (Test-Path $LocalExe)) {
+# 1. Copy local EXE if running from repo/bundle, otherwise download latest from GitHub Releases
+$Candidates = @()
+if ($PSScriptRoot) {
+    $Candidates += (Join-Path $PSScriptRoot $ExeName)
+    $Candidates += (Join-Path (Split-Path $PSScriptRoot -Parent) "dist\$ExeName")
+}
+$SourceExe = $Candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if ($SourceExe) {
     Write-Host "[1/4] Installing local build to $InstallDir..." -ForegroundColor Green
-    Copy-Item $LocalExe $TargetExe -Force
+    Copy-Item $SourceExe $TargetExe -Force
 } else {
     Write-Host "[1/4] Downloading latest $ExeName from GitHub Releases..." -ForegroundColor Green
     Invoke-WebRequest -Uri $ReleaseUrl -OutFile $TargetExe -UseBasicParsing
@@ -60,8 +65,8 @@ if /I "%~1"=="update" (
     exit /b %ERRORLEVEL%
 )
 if /I "%~1"=="uninstall" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\SpotifyWallpaperSync\Uninstall-SpotifyWallpaperSync.ps1"
-    exit /b %ERRORLEVEL%
+    start "" powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Location `$env:TEMP; & `"$env:LOCALAPPDATA\SpotifyWallpaperSync\Uninstall-SpotifyWallpaperSync.ps1`""
+    exit /b 0
 )
 if "%~1"=="" (
     start "" "%LOCALAPPDATA%\SpotifyWallpaperSync\SpotifyWallpaperSync.exe" --wallpaper
@@ -84,21 +89,26 @@ if ($PathParts -notcontains $BinDir) {
 Write-Host "[4/4] Creating Start Menu & Desktop shortcuts..." -ForegroundColor Green
 $Wsh = New-Object -ComObject WScript.Shell
 
-$ScPreview = $Wsh.CreateShortcut((Join-Path $StartMenuDir "$AppName.lnk"))
+$ScPreview = $Wsh.CreateShortcut((Join-Path $StartMenuDir "$AppName (Preview Window).lnk"))
 $ScPreview.TargetPath = $TargetExe
 $ScPreview.WorkingDirectory = $InstallDir
+$ScPreview.IconLocation = "$TargetExe,0"
+$ScPreview.Description = "Open Spotify Wallpaper Sync in Preview Window"
 $ScPreview.Save()
 
 $ScWallpaper = $Wsh.CreateShortcut((Join-Path $StartMenuDir "$AppName (Live Wallpaper).lnk"))
 $ScWallpaper.TargetPath = $TargetExe
 $ScWallpaper.Arguments = "--wallpaper"
 $ScWallpaper.WorkingDirectory = $InstallDir
+$ScWallpaper.IconLocation = "$TargetExe,0"
+$ScWallpaper.Description = "Launch Spotify Wallpaper Sync behind desktop icons"
 $ScWallpaper.Save()
 
 $ScUninst = $Wsh.CreateShortcut((Join-Path $StartMenuDir "Uninstall $AppName.lnk"))
 $ScUninst.TargetPath = "powershell.exe"
 $ScUninst.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$UninstallPath`""
-$ScUninst.WorkingDirectory = $InstallDir
+$ScUninst.WorkingDirectory = $env:TEMP
+$ScUninst.Description = "Uninstall Spotify Wallpaper Sync"
 $ScUninst.Save()
 
 $DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "$AppName.lnk"
@@ -106,6 +116,8 @@ $ScDesk = $Wsh.CreateShortcut($DesktopLnk)
 $ScDesk.TargetPath = $TargetExe
 $ScDesk.Arguments = "--wallpaper"
 $ScDesk.WorkingDirectory = $InstallDir
+$ScDesk.IconLocation = "$TargetExe,0"
+$ScDesk.Description = "Launch Spotify Wallpaper Sync behind desktop icons"
 $ScDesk.Save()
 
 Write-Host ""

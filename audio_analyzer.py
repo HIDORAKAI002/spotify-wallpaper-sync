@@ -50,115 +50,120 @@ class AudioToneAnalyzer:
             self._thread.join(timeout=1.5)
 
     def _loop(self):
-        p = None
-        stream = None
-        try:
-            p = pyaudio.PyAudio()
-            wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
-            default_out = p.get_device_info_by_index(wasapi["defaultOutputDevice"])
-            target = None
-            if default_out.get("isLoopbackDevice", False):
-                target = default_out
-            else:
-                for dev in p.get_loopback_device_info_generator():
-                    if default_out["name"] in dev["name"]:
-                        target = dev
-                        break
-            if target is None:
-                self.last_error = "No WASAPI loopback device found."
-                self.running = False
-                return
-
-            self.device_name = target["name"]
-            channels = max(1, int(target["maxInputChannels"]))
-            rate = int(target["defaultSampleRate"])
-            chunk = 1024
-
-            stream = p.open(
-                format=pyaudio.paInt16,
-                channels=channels,
-                rate=rate,
-                input=True,
-                input_device_index=target["index"],
-                frames_per_buffer=chunk,
-            )
-
-            window = np.hanning(chunk).astype(np.float32)
-            freqs = np.fft.rfftfreq(chunk, d=1.0 / rate)
-            bass_m = (freqs >= 25) & (freqs < 250)
-            mid_m = (freqs >= 250) & (freqs < 2200)
-            high_m = (freqs >= 2200) & (freqs < 12000)
-
-            smooth_tone = 0.5
-            err_streak = 0
-            while self.running:
-                try:
-                    raw = stream.read(chunk, exception_on_overflow=False)
-                    err_streak = 0
-                except Exception as e:
-                    err_streak += 1
-                    self.bass *= 0.75
-                    self.mids *= 0.75
-                    self.highs *= 0.75
-                    self.energy *= 0.75
-                    if err_streak > 40:
-                        self.last_error = str(e)
-                        break
-                    time.sleep(0.025)
+        while self.running:
+            p = None
+            stream = None
+            try:
+                p = pyaudio.PyAudio()
+                wasapi = p.get_host_api_info_by_type(pyaudio.paWASAPI)
+                default_out = p.get_device_info_by_index(wasapi["defaultOutputDevice"])
+                target = None
+                if default_out.get("isLoopbackDevice", False):
+                    target = default_out
+                else:
+                    for dev in p.get_loopback_device_info_generator():
+                        if default_out["name"] in dev["name"]:
+                            target = dev
+                            break
+                if target is None:
+                    self.last_error = "No WASAPI loopback device found."
+                    time.sleep(2.0)
                     continue
 
-                samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-                if channels > 1:
-                    samples = samples.reshape(-1, channels).mean(axis=1)
-                if len(samples) != chunk:
-                    continue
+                self.device_name = target["name"]
+                channels = max(1, int(target["maxInputChannels"]))
+                rate = int(target["defaultSampleRate"])
+                chunk = 1024
 
-                spec = np.abs(np.fft.rfft(samples * window)) / (chunk / 2.0)
-                b = float(np.clip(np.sqrt(np.mean(spec[bass_m] ** 2)) * 22.0, 0.0, 1.0)) if np.any(bass_m) else 0.0
-                m = float(np.clip(np.sqrt(np.mean(spec[mid_m] ** 2)) * 28.0, 0.0, 1.0)) if np.any(mid_m) else 0.0
-                h = float(np.clip(np.sqrt(np.mean(spec[high_m] ** 2)) * 42.0, 0.0, 1.0)) if np.any(high_m) else 0.0
+                stream = p.open(
+                    format=pyaudio.paInt16,
+                    channels=channels,
+                    rate=rate,
+                    input=True,
+                    input_device_index=target["index"],
+                    frames_per_buffer=chunk,
+                )
 
-                self.bass = self.bass * 0.45 + b * 0.55
-                self.mids = self.mids * 0.50 + m * 0.50
-                self.highs = self.highs * 0.50 + h * 0.50
-                self.energy = float(np.clip(self.bass * 0.5 + self.mids * 0.3 + self.highs * 0.2, 0.0, 1.0))
+                window = np.hanning(chunk).astype(np.float32)
+                freqs = np.fft.rfftfreq(chunk, d=1.0 / rate)
+                bass_m = (freqs >= 25) & (freqs < 250)
+                mid_m = (freqs >= 250) & (freqs < 2200)
+                high_m = (freqs >= 2200) & (freqs < 12000)
 
-                # Spectral centroid -> tone warmth (hold during silence)
-                total_mag = float(np.sum(spec))
-                if total_mag > 1e-4:
-                    centroid = float(np.sum(freqs * spec) / total_mag)
-                    norm_tone = float(np.clip((centroid - 250.0) / 3200.0, 0.0, 1.0))
-                    smooth_tone = smooth_tone * 0.92 + norm_tone * 0.08
-                    self.tone = smooth_tone
+                smooth_tone = 0.5
+                err_streak = 0
+                while self.running:
+                    try:
+                        raw = stream.read(chunk, exception_on_overflow=False)
+                        err_streak = 0
+                    except Exception as e:
+                        err_streak += 1
+                        self.bass *= 0.75
+                        self.mids *= 0.75
+                        self.highs *= 0.75
+                        self.energy *= 0.75
+                        self.beat = False
+                        self.beat_strength *= 0.75
+                        if err_streak > 40:
+                            self.last_error = str(e)
+                            break  # Break inner loop -> reconnect to new default output device
+                        time.sleep(0.025)
+                        continue
 
-                avg_b = float(np.mean(self._history)) + 0.03
-                self._history[self._hidx] = b
-                self._hidx = (self._hidx + 1) % len(self._history)
+                    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    if channels > 1:
+                        samples = samples.reshape(-1, channels).mean(axis=1)
+                    if len(samples) != chunk:
+                        continue
 
-                now = time.monotonic()
-                if b > avg_b * 1.38 and b > 0.18 and (now - self._last_beat_ts) > 0.18:
-                    self.beat = True
-                    self.beat_strength = min(1.0, b)
-                    self._last_beat_ts = now
-                elif (now - self._last_beat_ts) > 0.09:
-                    self.beat = False
-                    self.beat_strength *= 0.85
+                    spec = np.abs(np.fft.rfft(samples * window)) / (chunk / 2.0)
+                    b = float(np.clip(np.sqrt(np.mean(spec[bass_m] ** 2)) * 22.0, 0.0, 1.0)) if np.any(bass_m) else 0.0
+                    m = float(np.clip(np.sqrt(np.mean(spec[mid_m] ** 2)) * 28.0, 0.0, 1.0)) if np.any(mid_m) else 0.0
+                    h = float(np.clip(np.sqrt(np.mean(spec[high_m] ** 2)) * 42.0, 0.0, 1.0)) if np.any(high_m) else 0.0
 
-        except Exception as e:
-            self.last_error = str(e)
-        finally:
-            if stream is not None:
-                try:
-                    stream.stop_stream()
-                    stream.close()
-                except Exception:
-                    pass
-            if p is not None:
-                try:
-                    p.terminate()
-                except Exception:
-                    pass
-            self.running = False
+                    self.bass = self.bass * 0.45 + b * 0.55
+                    self.mids = self.mids * 0.50 + m * 0.50
+                    self.highs = self.highs * 0.50 + h * 0.50
+                    self.energy = float(np.clip(self.bass * 0.5 + self.mids * 0.3 + self.highs * 0.2, 0.0, 1.0))
+
+                    # Spectral centroid -> tone warmth (hold during silence)
+                    total_mag = float(np.sum(spec))
+                    if total_mag > 1e-4:
+                        centroid = float(np.sum(freqs * spec) / total_mag)
+                        norm_tone = float(np.clip((centroid - 250.0) / 3200.0, 0.0, 1.0))
+                        smooth_tone = smooth_tone * 0.92 + norm_tone * 0.08
+                        self.tone = smooth_tone
+
+                    avg_b = float(np.mean(self._history)) + 0.03
+                    self._history[self._hidx] = b
+                    self._hidx = (self._hidx + 1) % len(self._history)
+
+                    now = time.monotonic()
+                    if b > avg_b * 1.38 and b > 0.18 and (now - self._last_beat_ts) > 0.18:
+                        self.beat = True
+                        self.beat_strength = min(1.0, b)
+                        self._last_beat_ts = now
+                    elif (now - self._last_beat_ts) > 0.09:
+                        self.beat = False
+                        self.beat_strength *= 0.85
+
+            except Exception as e:
+                self.last_error = str(e)
+            finally:
+                if stream is not None:
+                    try:
+                        stream.stop_stream()
+                        stream.close()
+                    except Exception:
+                        pass
+                if p is not None:
+                    try:
+                        p.terminate()
+                    except Exception:
+                        pass
+            if self.running:
+                time.sleep(1.5)
+        self.running = False
 
     def snapshot(self) -> dict:
         return {

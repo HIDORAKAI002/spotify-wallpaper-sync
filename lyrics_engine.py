@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -39,8 +40,6 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
         if not tags:
             continue
         body = LINE_TAG_RE.sub("", line).strip()
-        if not body:
-            continue
         for m in tags:
             t = int(m.group(1)) * 60.0 + float(m.group(2))
             raw_lines.append((t, body))
@@ -53,38 +52,42 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
     words = []
 
     for idx, (start_t, body) in enumerate(raw_lines):
+        if not body:
+            continue
         next_t = raw_lines[idx + 1][0] if idx + 1 < len(raw_lines) else (max(duration_sec, start_t + 4.0))
-        # Cap line active speaking duration so words match natural vocal cadence + breaths
+        # Strip inline enhanced-LRC tags before estimating spoken duration
+        plain_body = re.sub(r"<\d+:\d+(?:\.\d+)?>\s*", "", body).strip()
         gap = max(0.4, next_t - start_t)
-        active_dur = min(gap * 0.88, max(1.1, len(body) * 0.068 + 0.35))
+        active_dur = min(gap * 0.88, max(1.1, len(plain_body) * 0.068 + 0.35))
         end_t = start_t + active_dur
 
         # Check for enhanced word-level tags <mm:ss.xx>
-        word_matches = WORD_TAG_RE.findall(body)
+        word_matches = [(wm, ws, wtxt.strip()) for wm, ws, wtxt in WORD_TAG_RE.findall(body) if wtxt.strip()]
         if word_matches:
-            clean_text = " ".join(w[2].strip() for w in word_matches if w[2].strip())
-            lines.append({"idx": idx, "start": round(start_t, 3), "end": round(end_t, 3), "text": clean_text})
+            clean_text = " ".join(w[2] for w in word_matches)
+            last_wt = int(word_matches[-1][0]) * 60.0 + float(word_matches[-1][1])
+            line_end = max(end_t, last_wt + 0.35)
+            lines.append({"idx": len(lines), "start": round(start_t, 3), "end": round(line_end, 3), "text": clean_text})
+            line_idx = len(lines) - 1
             for w_idx, (wm, ws, wtxt) in enumerate(word_matches):
-                wtxt = wtxt.strip()
-                if not wtxt:
-                    continue
                 wt = int(wm) * 60.0 + float(ws)
                 wnext = (
                     int(word_matches[w_idx + 1][0]) * 60.0 + float(word_matches[w_idx + 1][1])
                     if w_idx + 1 < len(word_matches)
-                    else end_t
+                    else line_end
                 )
                 words.append({
-                    "id": f"{idx}-{w_idx}",
+                    "id": f"{line_idx}-{w_idx}",
                     "text": wtxt,
                     "start": round(wt, 3),
                     "end": round(max(wt + 0.25, wnext), 3),
-                    "line_idx": idx,
+                    "line_idx": line_idx,
                     "word_idx": w_idx,
                     "line_len": len(word_matches),
                 })
         else:
-            lines.append({"idx": idx, "start": round(start_t, 3), "end": round(end_t, 3), "text": body})
+            line_idx = len(lines)
+            lines.append({"idx": line_idx, "start": round(start_t, 3), "end": round(end_t, 3), "text": body})
             tokens = [tok for tok in body.split() if tok.strip()]
             if not tokens:
                 continue
@@ -106,11 +109,11 @@ def parse_lrc_to_events(synced_lrc: str, duration_sec: float = 210.0) -> dict:
                 wdur = (sw / total_w) * active_dur
                 pause = (bw / total_w) * active_dur
                 words.append({
-                    "id": f"{idx}-{w_idx}",
+                    "id": f"{line_idx}-{w_idx}",
                     "text": tok,
                     "start": round(cursor, 3),
                     "end": round(cursor + max(0.18, wdur), 3),
-                    "line_idx": idx,
+                    "line_idx": line_idx,
                     "word_idx": w_idx,
                     "line_len": len(tokens),
                 })
@@ -185,8 +188,8 @@ class LyricsEngine:
 
                 # 2. Fallback to fuzzy search if exact match missed
                 if not synced_lrc:
-                    q_title = _clean_query(title)
-                    q_artist = _clean_query(artist).split(",")[0].strip()
+                    q_title = _clean_query(title) or title.strip()
+                    q_artist = _clean_query(artist).split(",")[0].strip() or artist.strip()
                     async with session.get(
                         "https://lrclib.net/api/search",
                         params={"track_name": q_title, "artist_name": q_artist},
@@ -194,20 +197,24 @@ class LyricsEngine:
                         if resp.status == 200:
                             items = await resp.json()
                             if isinstance(items, list):
-                                for item in items:
-                                    if item.get("syncedLyrics"):
-                                        synced_lrc = item["syncedLyrics"]
-                                        break
+                                synced_candidates = [it for it in items if it.get("syncedLyrics")]
+                                if duration_sec > 10 and synced_candidates:
+                                    synced_candidates.sort(
+                                        key=lambda it: abs((it.get("duration") or duration_sec) - duration_sec)
+                                    )
+                                if synced_candidates:
+                                    synced_lrc = synced_candidates[0]["syncedLyrics"]
                                 if not synced_lrc and items and not plain_lrc:
                                     plain_lrc = items[0].get("plainLyrics")
         except Exception as e:
             return {"status": "error", "error": str(e) or type(e).__name__, "lines": [], "words": []}
 
+        loop = asyncio.get_running_loop()
         if synced_lrc:
             parsed = parse_lrc_to_events(synced_lrc, duration_sec=duration_sec or 210.0)
             result = {"status": "synced", "v": CACHE_VERSION, **parsed}
             self._cache[key] = result
-            self._save_cache()
+            await loop.run_in_executor(None, self._save_cache)
             return result
 
         if plain_lrc:
@@ -222,7 +229,7 @@ class LyricsEngine:
             parsed = parse_lrc_to_events(fake_lrc, duration_sec=dur)
             result = {"status": "estimated", "v": CACHE_VERSION, **parsed}
             self._cache[key] = result
-            self._save_cache()
+            await loop.run_in_executor(None, self._save_cache)
             return result
 
         return {"status": "not_found", "lines": [], "words": []}

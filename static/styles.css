@@ -227,8 +227,12 @@ html, body {
   right: 40px;
   top: 50%;
   transform: translateY(-50%) translateX(16px);
-  width: 248px;
-  padding: 14px;
+  width: 256px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  padding: 13px;
   border-radius: 16px;
   background: rgba(10, 10, 14, 0.92);
   backdrop-filter: blur(16px);
@@ -399,13 +403,13 @@ html, body {
 
 .ascii-hud {
   position: fixed;
-  bottom: 33px;
-  left: 340px;
+  top: 24px;
+  right: 28px;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: var(--theme-fg, #ffffff);
-  opacity: 0.36;
+  opacity: 0.42;
   z-index: 10;
   pointer-events: none;
   transition: opacity 0.25s var(--ease);
@@ -454,6 +458,7 @@ html, body {
   color: #ffffff;
   font-family: inherit;
   font-size: 13px;
+  user-select: text;
 }
 
 .cmd-hint {
