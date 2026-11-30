@@ -34,6 +34,7 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 PORT = 8787
 VALID_THEMES = {"monochrome", "album_full", "album_lyrics"}
 VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
+VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift"}
 DEMO_PALETTE = {
     "bg": "#0b091a",
     "fg": "#ebe8ff",
@@ -60,6 +61,7 @@ class WallpaperSyncServer:
         self.sync_offset_ms: int = 0
         self.theme: str = "monochrome"
         self.font_family: str = "cormorant"
+        self.effect_style: str = "shooting_star"
         self.star_scale: float = 1.0
         self.display_mode: str = "word"
         self.auto_pause_fullscreen: bool = False
@@ -80,6 +82,8 @@ class WallpaperSyncServer:
                     self.theme = data["theme"]
                 if data.get("font_family") in VALID_FONTS:
                     self.font_family = data["font_family"]
+                if data.get("effect_style") in VALID_EFFECTS:
+                    self.effect_style = data["effect_style"]
                 if data.get("display_mode") in {"word", "line"}:
                     self.display_mode = data["display_mode"]
                 try:
@@ -109,6 +113,7 @@ class WallpaperSyncServer:
                 json.dumps({
                     "theme": self.theme,
                     "font_family": self.font_family,
+                    "effect_style": self.effect_style,
                     "star_scale": self.star_scale,
                     "display_mode": self.display_mode,
                     "sync_offset_ms": self.sync_offset_ms,
@@ -163,6 +168,7 @@ class WallpaperSyncServer:
             "wallpaper_attached": self.host.is_attached,
             "theme": self.theme,
             "font_family": self.font_family,
+            "effect_style": self.effect_style,
             "star_scale": self.star_scale,
             "display_mode": self.display_mode,
             "auto_pause_fullscreen": self.auto_pause_fullscreen,
@@ -224,10 +230,10 @@ class WallpaperSyncServer:
             except Exception:
                 await asyncio.sleep(0.2)
 
-    async def _fetch_and_broadcast_lyrics(self, tid: str, snap: dict):
+    async def _fetch_and_broadcast_lyrics(self, tid: str, snap: dict, bypass_cache: bool = False):
         try:
             fetched = await self.lyrics.fetch_lyrics(
-                snap["title"], snap["artist"], snap["album"], snap["duration_sec"]
+                snap["title"], snap["artist"], snap["album"], snap["duration_sec"], bypass_cache=bypass_cache
             )
             if tid == self.current_track_id:
                 self.current_lyrics = fetched
@@ -289,6 +295,21 @@ async def ws_handler(req):
                     app_state.font_family = f
                     app_state._save_settings()
                     await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_effect":
+                ef = str(data.get("effect_style", "shooting_star"))
+                if ef in VALID_EFFECTS:
+                    app_state.effect_style = ef
+                    app_state._save_settings()
+                    await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "refetch_lyrics":
+                snap = app_state.media.snapshot()
+                tid = snap.get("track_id", "")
+                if tid and not app_state.demo_mode:
+                    if app_state._lyrics_task and not app_state._lyrics_task.done():
+                        app_state._lyrics_task.cancel()
+                    app_state._lyrics_task = asyncio.create_task(
+                        app_state._fetch_and_broadcast_lyrics(tid, snap, bypass_cache=True)
+                    )
             elif act == "set_star_scale":
                 try:
                     app_state.star_scale = max(0.5, min(2.5, float(data.get("star_scale", 1.0))))

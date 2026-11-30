@@ -32,6 +32,7 @@ let demoMode = false;
 let wallpaperAttached = isWallpaperQuery;
 let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics"
 let activeFont = "cormorant";  // "cormorant" | "playfair" | "sans" | "mono"
+let activeEffect = "shooting_star"; // "shooting_star" | "constellation" | "beat_pulse" | "minimal_drift"
 let starScale = 1.0;
 let lastThemeSetAt = 0;
 let autoPauseFullscreen = true;
@@ -51,6 +52,7 @@ let anchorWall = performance.now() / 1000;
 // --- Pure Minimal Entities (ZERO particles, ZERO arcs) ---
 let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireAt }
 let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
+let pulseRings = [];      // { x, y, startAt, maxR }
 let scheduledIds = new Set();
 let lastPivot = { x: W * 0.5, y: H * 0.45 };
 let lastArriveAt = -1;
@@ -121,6 +123,7 @@ function getCurrentSongTime() {
 function resetVisualTimeline() {
   activeNodes = [];
   shootingStars = [];
+  pulseRings = [];
   scheduledIds.clear();
   hasLastPivot = false;
   lastArriveAt = -1;
@@ -166,6 +169,12 @@ function scheduleUpcomingLyrics(songTime) {
           arriveAt,
         });
       }
+      pulseRings.push({
+        x: pos.x,
+        y: pos.y,
+        startAt: arriveAt,
+        maxR: (75 + (audioState.beat_strength || 0) * 55) * starScale,
+      });
 
       activeNodes.push({
         id,
@@ -274,6 +283,9 @@ function applyThemeUI() {
   document.querySelectorAll("[data-font]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.font === activeFont);
   });
+  document.querySelectorAll("[data-effect]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.effect === activeEffect);
+  });
   if ($("sdStarRange")) {
     $("sdStarRange").value = String(starScale);
     $("sdStarVal").textContent = `${starScale.toFixed(1)}x`;
@@ -307,7 +319,7 @@ function render() {
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2. Straight-Line Shooting Star + Lingering Fading Trail of Light
+  // 2. Visual Effect Layer (Shooting Star / Constellation / Beat Pulse / Minimal Drift)
   const trailLifeSec = 1.35 * (0.7 + 0.3 * starScale);
   for (let i = shootingStars.length - 1; i >= 0; i--) {
     const st = shootingStars[i];
@@ -319,68 +331,124 @@ function render() {
       shootingStars.splice(i, 1);
       continue;
     }
-
     if (p < 0) continue;
 
-    if (p <= 1.0) {
-      // Smooth visible flight (layered glow stroke instead of slow shadowBlur)
-      const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
-      const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
-      const hx = st.x0 + (st.x1 - st.x0) * headP;
-      const hy = st.y0 + (st.y1 - st.y0) * headP;
-      const tx = st.x0 + (st.x1 - st.x0) * tailP;
-      const ty = st.y0 + (st.y1 - st.y0) * tailP;
+    if (activeEffect === "shooting_star") {
+      if (p <= 1.0) {
+        const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
+        const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
+        const hx = st.x0 + (st.x1 - st.x0) * headP;
+        const hy = st.y0 + (st.y1 - st.y0) * headP;
+        const tx = st.x0 + (st.x1 - st.x0) * tailP;
+        const ty = st.y0 + (st.y1 - st.y0) * tailP;
 
-      ctx.save();
-      ctx.lineCap = "round";
-      const grad = ctx.createLinearGradient(tx, ty, hx, hy);
-      grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-      grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
-      grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
+        ctx.save();
+        ctx.lineCap = "round";
+        const grad = ctx.createLinearGradient(tx, ty, hx, hy);
+        grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
 
-      ctx.strokeStyle = grad;
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 3.8 * starScale;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
+        ctx.strokeStyle = grad;
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 3.8 * starScale;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
 
-      ctx.globalAlpha = 1.0;
-      ctx.lineWidth = 1.5 * starScale;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
-      ctx.restore();
+        ctx.globalAlpha = 1.0;
+        ctx.lineWidth = 1.5 * starScale;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+        ctx.restore();
 
-      drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
-    } else {
-      // Lingering fading trail of light after arrival
-      const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
-      const shrink = 0.42 + (1 - decay) * 0.54;
-      const tx = st.x0 + (st.x1 - st.x0) * shrink;
-      const ty = st.y0 + (st.y1 - st.y0) * shrink;
+        drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
+      } else {
+        const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
+        const shrink = 0.42 + (1 - decay) * 0.54;
+        const tx = st.x0 + (st.x1 - st.x0) * shrink;
+        const ty = st.y0 + (st.y1 - st.y0) * shrink;
 
-      ctx.save();
-      ctx.lineCap = "round";
-      const grad = ctx.createLinearGradient(tx, ty, st.x1, st.y1);
-      grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-      grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
-      grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
+        ctx.save();
+        ctx.lineCap = "round";
+        const grad = ctx.createLinearGradient(tx, ty, st.x1, st.y1);
+        grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
 
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(st.x1, st.y1);
-      ctx.stroke();
-      ctx.restore();
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(st.x1, st.y1);
+        ctx.stroke();
+        ctx.restore();
 
-      if (afterSec < 0.22) {
-        drawStarPoint(st.x1, st.y1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+        if (afterSec < 0.22) {
+          drawStarPoint(st.x1, st.y1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+        }
       }
+    } else if (activeEffect === "constellation") {
+      const prog = Math.min(1, p);
+      const decay = p <= 1.0 ? 1 : Math.pow(Math.max(0, 1 - afterSec / (trailLifeSec * 1.35)), 1.4);
+      const hx = st.x0 + (st.x1 - st.x0) * easeOutCubic(prog);
+      const hy = st.y0 + (st.y1 - st.y0) * easeOutCubic(prog);
+      ctx.save();
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.24 * decay})`;
+      ctx.lineWidth = 1.0 * starScale;
+      ctx.beginPath();
+      ctx.moveTo(st.x0, st.y0);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.75 * decay})`;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2.4 * starScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
+  }
+
+  // Beat Pulse Rings + Minimal Horizon Audio Waveform
+  for (let i = pulseRings.length - 1; i >= 0; i--) {
+    const pr = pulseRings[i];
+    const age = songTime - pr.startAt;
+    if (age > 0.9) {
+      pulseRings.splice(i, 1);
+      continue;
+    }
+    if (age >= 0 && activeEffect === "beat_pulse") {
+      const t = age / 0.9;
+      const r = 14 + pr.maxR * easeOutCubic(t);
+      const a = (1 - t) * 0.42;
+      ctx.save();
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${a})`;
+      ctx.lineWidth = 1.4 * starScale;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  if (activeEffect === "beat_pulse" && trackState.is_playing) {
+    const bars = 28;
+    const span = Math.min(520, W * 0.36);
+    const startX = (W - span) * 0.5;
+    const baseY = H - 36;
+    ctx.save();
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.28)`;
+    for (let b = 0; b < bars; b++) {
+      const norm = b / (bars - 1);
+      const band = norm < 0.33 ? audioState.bass : norm < 0.66 ? audioState.mids : audioState.highs;
+      const wave = 0.55 + 0.45 * Math.sin(songTime * 6 + b * 0.7);
+      const bh = Math.max(3, (4 + band * 26 * wave) * starScale);
+      const bx = startX + norm * span;
+      ctx.fillRect(bx, baseY - bh, 2.5, bh);
+    }
+    ctx.restore();
   }
 
   // 3. Smooth Fade-In & Fade-Out Editorial Typography
@@ -401,7 +469,8 @@ function render() {
     const fadeOut = Math.pow(Math.min(1, rem / 0.75), 1.4);
     const alpha = fadeIn * fadeOut;
     const scale = 0.92 + 0.08 * fadeIn + beatBreath;
-    const offsetY = (1 - fadeIn) * 8;
+    const driftY = activeEffect === "minimal_drift" ? -age * 14 : 0;
+    const offsetY = (1 - fadeIn) * 8 + driftY;
 
     ctx.save();
     ctx.translate(n.x, n.y + offsetY);
@@ -485,6 +554,9 @@ function connectWS() {
       }
       if (d.font_family && d.font_family !== activeFont && (performance.now() - lastThemeSetAt > 600)) {
         activeFont = d.font_family;
+      }
+      if (d.effect_style && d.effect_style !== activeEffect && (performance.now() - lastThemeSetAt > 600)) {
+        activeEffect = d.effect_style;
       }
       if (typeof d.star_scale === "number" && d.star_scale !== starScale && (performance.now() - lastThemeSetAt > 600)) {
         starScale = d.star_scale;
@@ -668,6 +740,23 @@ document.querySelectorAll("[data-font]").forEach((btn) => {
     showToast(`Font: ${btn.textContent}`);
   };
 });
+
+document.querySelectorAll("[data-effect]").forEach((btn) => {
+  btn.onclick = () => {
+    activeEffect = btn.dataset.effect;
+    lastThemeSetAt = performance.now();
+    applyThemeUI();
+    sendWS({ action: "set_effect", effect_style: activeEffect });
+    showToast(`Effect: ${btn.textContent}`);
+  };
+});
+
+if ($("sdRefetchBtn")) {
+  $("sdRefetchBtn").onclick = () => {
+    sendWS({ action: "refetch_lyrics" });
+    showToast("Refreshing lyrics from LRCLIB...");
+  };
+}
 
 $("sdStarRange").oninput = (e) => {
   starScale = parseFloat(e.target.value) || 1.0;

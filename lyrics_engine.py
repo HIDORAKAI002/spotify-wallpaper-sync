@@ -151,11 +151,13 @@ class LyricsEngine:
         except Exception:
             pass
 
-    async def fetch_lyrics(self, title: str, artist: str, album: str = "", duration_sec: float = 0.0) -> dict:
+    async def fetch_lyrics(
+        self, title: str, artist: str, album: str = "", duration_sec: float = 0.0, bypass_cache: bool = False
+    ) -> dict:
         key = f"{artist.strip().lower()}::{title.strip().lower()}"
         if not title.strip():
             return {"status": "idle", "lines": [], "words": []}
-        if key in self._cache and self._cache[key].get("v") == CACHE_VERSION:
+        if not bypass_cache and key in self._cache and self._cache[key].get("v") == CACHE_VERSION:
             return self._cache[key]
 
         headers = {"User-Agent": "SpotifyWallpaperSync/1.0 (https://github.com/local)"}

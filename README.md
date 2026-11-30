@@ -7,6 +7,7 @@
 <br/>
 
 [![Download v1.0.0](https://img.shields.io/badge/Download-SpotifyWallpaperSync.exe-1DB954?style=for-the-badge&logo=spotify&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
+[![Setup Guide](https://img.shields.io/badge/Guide-Every%20Feature-FF6B6B?style=for-the-badge)](GUIDE.md)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%26%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-FFD43B?style=for-the-badge&logo=python&logoColor=306998)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=for-the-badge)](LICENSE)
@@ -46,7 +47,11 @@ Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star 
 
 ## 🚀 Quick Start
 
-### Option 1: Standalone `.exe` *(Recommended — No Python Required)*
+### Option 1: One-Click Windows Installer *(Recommended)*
+1. Clone or download the repo and double-click **`installer/Setup.bat`**.
+2. It installs `SpotifyWallpaperSync.exe` to `%LOCALAPPDATA%\SpotifyWallpaperSync\`, adds Start Menu & Desktop shortcuts, and optionally enables Windows startup.
+
+### Option 2: Standalone `.exe` *(No Python Required)*
 
 1. Download **`SpotifyWallpaperSync.exe`** from [**Releases (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0).
 2. Double-click `SpotifyWallpaperSync.exe` for the preview window, or launch directly behind your icons:
@@ -54,6 +59,8 @@ Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star 
    .\SpotifyWallpaperSync.exe --wallpaper
    ```
 3. Right-click the **System Tray icon** anytime for **Wallpaper Settings (Live)**, **Open Preview Window**, or **Quit & Restore Desktop**.
+
+See [**GUIDE.md**](GUIDE.md) for the complete walkthrough of every theme, visual effect, shortcut, and setting.
 
 ### Option 2: Run from Source
 
