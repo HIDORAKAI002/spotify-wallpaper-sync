@@ -30,7 +30,7 @@ let audioState = { bass: 0, mids: 0, highs: 0, energy: 0, tone: 0.5, beat: false
 let syncOffsetMs = 0;
 let demoMode = false;
 let wallpaperAttached = isWallpaperQuery;
-let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics"
+let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics" | "album_cover"
 let activeFont = "cormorant";  // "cormorant" | "playfair" | "sans" | "mono"
 let activeEffect = "shooting_star"; // "shooting_star" | "constellation" | "beat_pulse" | "minimal_drift" | "ascii_matrix"
 let showClock = false;
@@ -50,6 +50,31 @@ let albumPalette = {
   accent: "#ffffff",
   rgb: [255, 255, 255],
 };
+let albumCoverCanvas = null;
+let albumCoverTrackId = "";
+let albumCoverLoading = "";
+
+function loadAlbumCover(tid) {
+  if (!tid || albumCoverTrackId === tid || albumCoverLoading === tid) return;
+  albumCoverLoading = tid;
+  const img = new Image();
+  img.onload = () => {
+    if (albumCoverLoading !== tid) return;
+    const off = document.createElement("canvas");
+    off.width = 480;
+    off.height = 480;
+    const octx = off.getContext("2d");
+    octx.filter = "blur(14px) saturate(1.15)";
+    octx.drawImage(img, -24, -24, 528, 528);
+    albumCoverCanvas = off;
+    albumCoverTrackId = tid;
+    albumCoverLoading = "";
+  };
+  img.onerror = () => {
+    if (albumCoverLoading === tid) albumCoverLoading = "";
+  };
+  img.src = `/api/thumbnail?t=${encodeURIComponent(tid)}&_=${Date.now()}`;
+}
 
 let anchorPos = 0;
 let anchorWall = performance.now() / 1000;
@@ -235,12 +260,22 @@ function drawStarPoint(x, y, radius, alpha, rgb = [255, 255, 255]) {
 }
 
 function getThemeColors() {
+  if (activeTheme === "album_cover") {
+    return {
+      bg: albumPalette.bg || "#06060a",
+      rgb: albumPalette.rgb || [255, 255, 255],
+      useGlow: true,
+      useBgWash: false,
+      useCover: true,
+    };
+  }
   if (activeTheme === "album_full") {
     return {
       bg: albumPalette.bg || "#06060a",
       rgb: albumPalette.rgb || [255, 255, 255],
       useGlow: true,
       useBgWash: true,
+      useCover: false,
     };
   }
   if (activeTheme === "album_lyrics") {
@@ -249,6 +284,7 @@ function getThemeColors() {
       rgb: albumPalette.rgb || [255, 255, 255],
       useGlow: true,
       useBgWash: false,
+      useCover: false,
     };
   }
   return {
@@ -256,6 +292,7 @@ function getThemeColors() {
     rgb: [255, 255, 255],
     useGlow: false,
     useBgWash: false,
+    useCover: false,
   };
 }
 
@@ -318,9 +355,16 @@ function render() {
   // 1. Theme Background
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, W, H);
-  if (theme.useBgWash) {
+  if (theme.useCover && albumCoverCanvas && albumCoverTrackId === (trackState.track_id || "")) {
+    const scale = Math.max(W / albumCoverCanvas.width, H / albumCoverCanvas.height);
+    const dw = albumCoverCanvas.width * scale;
+    const dh = albumCoverCanvas.height * scale;
+    ctx.drawImage(albumCoverCanvas, (W - dw) * 0.5, (H - dh) * 0.5, dw, dh);
+    ctx.fillStyle = "rgba(6, 6, 10, 0.56)";
+    ctx.fillRect(0, 0, W, H);
+  } else if (theme.useBgWash) {
     const wash = ctx.createRadialGradient(W * 0.5, H * 0.48, 0, W * 0.5, H * 0.48, Math.max(W, H) * 0.65);
-    wash.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.11)`);
+    wash.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.20)`);
     wash.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, W, H);
@@ -662,10 +706,17 @@ function connectWS() {
       if (tr.palette) {
         albumPalette = tr.palette;
       }
+      if (tr.has_thumbnail && tr.track_id) {
+        loadAlbumCover(tr.track_id);
+      }
       applyThemeUI();
       const trackChanged = tr.track_id !== lastTrackId;
       if (trackChanged) {
         lastTrackId = tr.track_id || "";
+        if (!tr.has_thumbnail) {
+          albumCoverCanvas = null;
+          albumCoverTrackId = "";
+        }
         resetVisualTimeline();
       }
 
@@ -904,7 +955,7 @@ function runPaletteCommand(raw) {
   const cmd = parts[0];
   const arg = parts[1];
   if (!cmd) return;
-  if (cmd === "theme" && ["monochrome", "album_full", "album_lyrics"].includes(arg)) {
+  if (cmd === "theme" && ["monochrome", "album_full", "album_lyrics", "album_cover"].includes(arg)) {
     activeTheme = arg; lastThemeSetAt = performance.now(); applyThemeUI();
     sendWS({ action: "set_theme", theme: arg }); showToast(`Theme: ${arg}`);
   } else if (cmd === "effect" && ["shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"].includes(arg)) {
@@ -955,7 +1006,7 @@ window.addEventListener("keydown", (e) => {
   } else if (k === "h") {
     $("controlDock").classList.toggle("hidden");
   } else if (k === "t") {
-    const order = ["monochrome", "album_full", "album_lyrics"];
+    const order = ["monochrome", "album_full", "album_lyrics", "album_cover"];
     activeTheme = order[(order.indexOf(activeTheme) + 1) % order.length];
     lastThemeSetAt = performance.now(); applyThemeUI();
     sendWS({ action: "set_theme", theme: activeTheme });

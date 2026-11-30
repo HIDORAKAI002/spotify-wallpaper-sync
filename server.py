@@ -32,7 +32,7 @@ else:
 STATIC_DIR = BUNDLE_DIR / "static"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 PORT = 8787
-VALID_THEMES = {"monochrome", "album_full", "album_lyrics"}
+VALID_THEMES = {"monochrome", "album_full", "album_lyrics", "album_cover"}
 VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
 VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"}
 DEMO_PALETTE = {
@@ -409,6 +409,14 @@ async def api_state(_req):
     return web.json_response(app_state._active_payload())
 
 
+async def api_thumbnail(_req):
+    raw = app_state.media.thumbnail_bytes
+    if not raw or app_state.media.thumbnail_track_id != app_state.media.track_id:
+        return web.Response(status=404, text="No thumbnail")
+    ctype = "image/png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    return web.Response(body=raw, content_type=ctype, headers={"Cache-Control": "no-store"})
+
+
 async def api_shutdown(_req):
     if app_state._stop_event is not None:
         app_state._stop_event.set()
@@ -491,6 +499,7 @@ def create_app():
     app.router.add_get("/", index_handler)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/api/state", api_state)
+    app.router.add_get("/api/thumbnail", api_thumbnail)
     app.router.add_post("/api/wallpaper/attach", api_attach)
     app.router.add_post("/api/wallpaper/detach", api_detach)
     app.router.add_post("/api/wallpaper/launch", api_launch)

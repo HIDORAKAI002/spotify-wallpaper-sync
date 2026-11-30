@@ -114,7 +114,10 @@ class SpotifyMediaTracker:
         self._last_raw_pos: float = -1.0
         self._last_lut_ts: float = 0.0
         self.palette: dict = dict(DEFAULT_PALETTE)
+        self.thumbnail_bytes: Optional[bytes] = None
+        self.thumbnail_track_id: str = ""
         self._palette_track_id: str = ""
+        self._palette_retry_at: float = 0.0
         self._palette_task: Optional[asyncio.Task] = None
 
     @property
@@ -246,12 +249,20 @@ class SpotifyMediaTracker:
                 self._anchor_pos_sec = max(0.0, cur_est + diff * 0.3)
                 self._anchor_wall_ts = now_mono
 
-            if self.track_id and self.track_id != self._palette_track_id:
-                self._palette_track_id = self.track_id
-                if track_changed:
-                    self.palette = dict(DEFAULT_PALETTE)
-                if self._palette_task and not self._palette_task.done():
-                    self._palette_task.cancel()
+            if track_changed:
+                self.palette = dict(DEFAULT_PALETTE)
+                self.thumbnail_bytes = None
+                self.thumbnail_track_id = ""
+                self._palette_track_id = ""
+                self._palette_retry_at = 0.0
+
+            if (
+                self.track_id
+                and self._palette_track_id != self.track_id
+                and now_mono >= self._palette_retry_at
+                and (self._palette_task is None or self._palette_task.done())
+            ):
+                self._palette_retry_at = now_mono + 1.5
                 self._palette_task = asyncio.create_task(self._update_palette_bg(self.track_id, props))
 
             self.last_error = None
@@ -262,15 +273,19 @@ class SpotifyMediaTracker:
 
     async def _update_palette_bg(self, tid: str, props):
         try:
-            pal = await self._read_thumbnail_palette(props)
-            if pal is not None and tid == self.track_id:
+            res = await self._read_thumbnail_palette(props)
+            if res is not None and tid == self.track_id:
+                pal, raw = res
                 self.palette = pal
+                self.thumbnail_bytes = raw
+                self.thumbnail_track_id = tid
+                self._palette_track_id = tid
         except asyncio.CancelledError:
             pass
         except Exception:
             pass
 
-    async def _read_thumbnail_palette(self, props) -> Optional[dict]:
+    async def _read_thumbnail_palette(self, props) -> Optional[tuple[dict, bytes]]:
         if not props or not getattr(props, "thumbnail", None) or DataReader is None:
             return None
         stream = None
@@ -286,8 +301,10 @@ class SpotifyMediaTracker:
                 return None
             buf = bytearray(loaded)
             reader.read_bytes(buf)
+            raw = bytes(buf)
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, _extract_palette_from_bytes, bytes(buf))
+            pal = await loop.run_in_executor(None, _extract_palette_from_bytes, raw)
+            return (pal, raw)
         except Exception:
             return None
         finally:
@@ -309,5 +326,6 @@ class SpotifyMediaTracker:
             "position_sec": round(self.position_sec, 3),
             "duration_sec": round(self.duration_sec, 2),
             "palette": self.palette,
+            "has_thumbnail": bool(self.thumbnail_bytes and self.thumbnail_track_id == self.track_id),
             "error": self.last_error,
         }

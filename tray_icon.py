@@ -52,6 +52,7 @@ class WallpaperTray:
             pystray.MenuItem("Monochrome", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("monochrome"))),
             pystray.MenuItem("Album Colors", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("album_full"))),
             pystray.MenuItem("Black + Album Lyrics", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("album_lyrics"))),
+            pystray.MenuItem("Album Cover", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("album_cover"))),
         )
         effect_menu = pystray.Menu(
             pystray.MenuItem("Shooting Star", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("shooting_star"))),
