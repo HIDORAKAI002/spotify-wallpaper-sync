@@ -15,10 +15,19 @@ Write-Host "|  Spotify Wallpaper Sync :: Quick Install |" -ForegroundColor White
 Write-Host "+------------------------------------------+" -ForegroundColor Cyan
 Write-Host ""
 
-# Stop any running instance cleanly so WorkerW/Progman restores first
+# Cleanly uninstall / stop any old version & release profile locks first
+Set-Location $env:TEMP
+Write-Host "[0/4] Removing previous version & restoring desktop..." -ForegroundColor Yellow
 try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } catch {}
 Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*SpotifyWallpaperSync*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
+# Remove legacy shortcuts & old shared .browser_profile from earlier builds
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $StartMenuDir "$AppName.lnk")
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $InstallDir ".browser_profile")
+Remove-Item -Force -ErrorAction SilentlyContinue $TargetExe
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
