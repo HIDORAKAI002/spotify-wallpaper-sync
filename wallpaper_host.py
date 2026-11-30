@@ -10,10 +10,19 @@ from pathlib import Path
 from typing import Optional
 
 user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
 try:
     dwmapi = ctypes.windll.dwmapi
 except Exception:
     dwmapi = None
+
+gdi32.CreateRectRgn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+gdi32.CreateRectRgn.restype = wt.HRGN
+gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+gdi32.DeleteObject.restype = wt.BOOL
+
+user32.SetWindowRgn.argtypes = [wt.HWND, wt.HRGN, wt.BOOL]
+user32.SetWindowRgn.restype = ctypes.c_int
 
 # Explicit 64-bit safe Win32 signatures (prevents HWND truncation on x64 Windows!)
 user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
@@ -818,8 +827,39 @@ class WindowsWallpaperHost:
                 z_flags |= SWP_NOZORDER
             user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, z_flags)
             user32.ShowWindow(hwnd, SW_SHOW)
-            time.sleep(0.12)
+            time.sleep(0.15)
             user32.SetWindowPos(hwnd, insert_after, rel_x, rel_y, w, h, z_flags)
+
+            # Edge/Chrome --app draws a custom caption bar + thin resize frame around Chrome_RenderWidgetHostHWND.
+            # Measure those exact DPI-aware client insets dynamically, offset hwnd so the web canvas hits (0,0,w,h),
+            # and apply SetWindowRgn so the minimize/maximize/close titlebar and borders are 100% invisible.
+            left_pad = top_pad = right_pad = bottom_pad = 0
+            rwh_deadline = time.monotonic() + 1.0
+            while time.monotonic() < rwh_deadline:
+                rwh = user32.FindWindowExW(hwnd, 0, "Chrome_RenderWidgetHostHWND", None)
+                if rwh:
+                    wr = wt.RECT()
+                    rr = wt.RECT()
+                    if user32.GetWindowRect(hwnd, ctypes.byref(wr)) and user32.GetWindowRect(rwh, ctypes.byref(rr)):
+                        if (rr.right - rr.left) > 100 and (rr.bottom - rr.top) > 100:
+                            left_pad = max(0, min(32, rr.left - wr.left))
+                            top_pad = max(0, min(96, rr.top - wr.top))
+                            right_pad = max(0, min(32, wr.right - rr.right))
+                            bottom_pad = max(0, min(32, wr.bottom - rr.bottom))
+                            break
+                time.sleep(0.05)
+
+            if top_pad > 0 or left_pad > 0 or right_pad > 0 or bottom_pad > 0:
+                ext_x = rel_x - left_pad
+                ext_y = rel_y - top_pad
+                ext_w = w + left_pad + right_pad
+                ext_h = h + top_pad + bottom_pad
+                user32.SetWindowPos(hwnd, insert_after, ext_x, ext_y, ext_w, ext_h, z_flags)
+                rgn = gdi32.CreateRectRgn(left_pad, top_pad, left_pad + w, top_pad + h)
+                if rgn and not user32.SetWindowRgn(hwnd, rgn, True):
+                    gdi32.DeleteObject(rgn)
+                time.sleep(0.08)
+                _log(f"Cropped Chromium frame insets=({left_pad},{top_pad},{right_pad},{bottom_pad}) -> canvas {w}x{h}")
 
             if user32.GetAncestor(hwnd, GA_PARENT) != parent_hwnd or not user32.IsWindow(hwnd):
                 _log("ERROR: Wallpaper lost parent after positioning; tearing down safely.")
@@ -844,6 +884,7 @@ class WindowsWallpaperHost:
 
             if hwnd and _is_verified_wallpaper_hwnd(hwnd):
                 try:
+                    user32.SetWindowRgn(hwnd, 0, False)
                     user32.ShowWindow(hwnd, SW_HIDE)
                     user32.SetParent(hwnd, 0)
                     style = user32.GetWindowLongW(hwnd, GWL_STYLE)
