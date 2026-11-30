@@ -1,15 +1,15 @@
 <div align="center">
 
-# Spotify Wallpaper Sync
+# ✦ Spotify Wallpaper Sync
 
-**Live synced lyrics, album-art color themes, and audio-reactive shooting-star typography running directly behind your Windows 10 & 11 desktop icons.**
+### *Live synced lyrics, album-art color themes & shooting-star typography behind your Windows desktop icons.*
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-white.svg?style=flat-square)](LICENSE)
-[![Platform: Windows 10 / 11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6.svg?style=flat-square)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/latest)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?style=flat-square)](https://www.python.org/)
-[![Release](https://img.shields.io/github/v/release/HIDORAKAI002/spotify-wallpaper-sync?style=flat-square)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
+<br/>
 
-[**Download Windows `.exe` (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0) · [**Report a Bug**](../../issues)
+[![Download v1.0.0](https://img.shields.io/badge/Download-SpotifyWallpaperSync.exe-1DB954?style=for-the-badge&logo=spotify&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%26%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-FFD43B?style=for-the-badge&logo=python&logoColor=306998)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=for-the-badge)](LICENSE)
 
 <br/>
 
@@ -19,59 +19,69 @@
 
 ---
 
-## What It Does
+## ✨ Highlights
 
-Spotify Wallpaper Sync turns your Windows desktop into a minimal, AMOLED-black lyric canvas that reacts to whatever music is playing on **Spotify**, **YouTube**, or any **Chrome/Edge media tab** without needing private Spotify API keys.
-
-- **Zero-API Media & Timeline Sync**: Reads active track metadata, cover art, and playback timestamps directly from Windows Global System Media Transport Controls (GSMTC).
-- **Breath-Aware Lyric Timing**: Fetches synced LRC timelines from [LRCLIB](https://lrclib.net/) and spaces word-level animations with punctuation-aware breath pauses so lyrics wait naturally between phrases.
-- **Smooth 60 FPS Shooting-Star Canvas**: Collision-free word and phrase placement with `easeOutCubic` star flights, lingering light trails, and smooth text fade-in / fade-out.
-- **Album Art Color Extraction & 3 Themes**:
-  - **Monochrome**: Pure `#000000` AMOLED black with crisp white typography.
-  - **Album Colors**: Extracts dominant and vibrant colors from the active track's album art for background, foreground, and lyrics.
-  - **Black + Album Lyrics**: Pure `#000000` background paired with album-tinted lyrics and subtle beat-reactive glow.
-- **Zero-Mic Audio Reactivity**: Captures system output via Windows WASAPI loopback (`pyaudiowpatch`) and computes real-time bass, mids, highs, and beat strength via NumPy FFT.
-- **Desktop & System Tray Controls**: Click the subtle 8-dot arrow on the right-middle edge of your desktop (or use the Windows System Tray icon) to switch themes, fonts (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), star & trail size (`0.5x – 2.5x`), Word/Phrase mode, sync offset, or Demo Mode.
+| Feature | What It Does |
+| :--- | :--- |
+| 🎯 **Zero-API Live Sync** | Reads active track, album cover, and timestamps directly from Windows Media Controls (works with **Spotify**, **YouTube**, and **Chrome/Edge**) |
+| 🌠 **60 FPS Shooting-Star Canvas** | Smooth `easeOutCubic` star trails, collision-free word placement, and soft fade-in / fade-out typography |
+| 🌬️ **Breath-Aware Pacing** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/) and pauses naturally on commas, dashes, and sentence breaks |
+| 🎨 **Album-Art Color Themes** | Extracts dominant & vibrant colors from the playing song's cover art in real time |
+| 🎧 **Zero-Mic Audio Reactivity** | Captures system output via Windows WASAPI loopback for live EQ bars and beat-reactive glow |
+| 🖱️ **Desktop & Tray Controls** | Open live settings from the subtle right-edge arrow on your desktop or from the Windows System Tray |
 
 ---
 
-## Quick Start (Windows 10 & 11)
+## 🎨 Themes & Live Customization
 
-### Option 1: Standalone `.exe` (No Python Required)
-1. Download **`SpotifyWallpaperSync.exe`** from the [**v1.0.0 Release**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0).
-2. Double-click `SpotifyWallpaperSync.exe` to open the preview window, or run:
+Switch everything on the fly without restarting:
+
+- 🖤 **Monochrome** — Pure `#000000` AMOLED black with crisp white typography and star trails
+- 🌈 **Album Colors** — Deepened album-art background, tinted UI badge, and vibrant cover-matched lyrics
+- ✨ **Black + Album Lyrics** — Pure `#000000` background with album-colored lyrics and beat-reactive glow
+
+Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star & Trail Size** (`0.5x – 2.5x`), **Word / Phrase Mode**, **Sync Offset** (`±100ms`), and **Demo Mode** from the desktop drawer or System Tray.
+
+---
+
+## 🚀 Quick Start
+
+### Option 1: Standalone `.exe` *(Recommended — No Python Required)*
+
+1. Download **`SpotifyWallpaperSync.exe`** from [**Releases (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0).
+2. Double-click `SpotifyWallpaperSync.exe` for the preview window, or launch directly behind your icons:
    ```powershell
    .\SpotifyWallpaperSync.exe --wallpaper
    ```
-   to attach directly behind your desktop icons.
-3. Use the **System Tray icon** at any time to open **Wallpaper Settings (Live)**, switch to preview, detach, or **Quit & Restore Desktop**.
+3. Right-click the **System Tray icon** anytime for **Wallpaper Settings (Live)**, **Open Preview Window**, or **Quit & Restore Desktop**.
 
 ### Option 2: Run from Source
+
 ```bash
 git clone https://github.com/HIDORAKAI002/spotify-wallpaper-sync.git
 cd "spotify-wallpaper-sync"
 pip install -r requirements.txt
 python server.py --wallpaper
 ```
-You can also double-click `Launch Preview Window.vbs` or `Launch As Live Desktop Wallpaper.vbs`, and run `Stop & Restore Desktop.bat` to stop and restore your desktop.
 
 ---
 
-## Architecture
+<details>
+<summary><b>🛠️ Architecture & Build Instructions</b></summary>
 
-| File | Role |
+<br/>
+
+| Module | Responsibility |
 | :--- | :--- |
-| `server.py` | `aiohttp` HTTP + WebSocket server, `AppRunner` lifecycle, settings persistence (`settings.json`), 120ms media polling & 30 FPS state broadcast |
-| `spotify_media.py` | WinRT GSMTC session tracker (prioritizes actively playing sessions), timeline drift anchoring, async Pillow median-cut album palette extraction |
-| `lyrics_engine.py` | LRCLIB exact + fuzzy lyric fetcher, local JSON cache (`lyrics_cache.json`), multi-timestamp LRC parser with punctuation breath weights |
-| `audio_analyzer.py` | Background-thread Windows WASAPI loopback capture + NumPy FFT band energy, spectral centroid, and beat detection |
-| `wallpaper_host.py` | Windows 10 & Windows 11 24H2+ `Progman`/`WorkerW` layer resolver, borderless F11 attach/detach, `DesktopMouseBridge` click & hover forwarding |
-| `tray_icon.py` | `pystray` Windows System Tray menu for live settings, preview, wallpaper attach/detach, and clean desktop restore |
-| `static/` | 60 FPS HTML5 Canvas renderer (`wallpaper.js`), AMOLED UI & slide-out settings drawer (`index.html`, `styles.css`) |
+| `server.py` | `aiohttp` HTTP + WebSocket server, `AppRunner` lifecycle, settings persistence, 120ms media polling |
+| `spotify_media.py` | WinRT GSMTC session tracker, timeline anchoring, async Pillow median-cut palette extraction |
+| `lyrics_engine.py` | LRCLIB exact + fuzzy lyric fetcher, local JSON cache, punctuation-aware LRC parser |
+| `audio_analyzer.py` | Windows WASAPI loopback capture + NumPy FFT band energy & beat detection |
+| `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, borderless F11 host, `DesktopMouseBridge` |
+| `tray_icon.py` | `pystray` Windows System Tray menu for live settings and clean desktop restore |
+| `static/` | 60 FPS HTML5 Canvas renderer (`wallpaper.js`), AMOLED UI & settings drawer (`index.html`, `styles.css`) |
 
----
-
-## Building the `.exe` Yourself
+### Build the `.exe`
 
 ```bash
 pip install pyinstaller
@@ -85,8 +95,12 @@ pyinstaller --noconfirm --onefile --windowed --name SpotifyWallpaperSync ^
   server.py
 ```
 
+</details>
+
 ---
 
-## License
+<div align="center">
 
-This project is licensed under the [MIT License](LICENSE) — anyone is free to use, modify, and distribute it.
+Licensed under the [**MIT License**](LICENSE) · Built by [**HIDORAKAI002**](https://github.com/HIDORAKAI002)
+
+</div>
