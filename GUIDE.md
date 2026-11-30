@@ -46,22 +46,25 @@ The app reads the playing song's cover art via Windows Media Controls and extrac
 
 ## 4. Visual Effects
 
-Switch between 4 60-FPS Canvas effects from the **Visual Effect** grid in the settings drawer:
+Switch between 5 60-FPS Canvas effects from the **Visual Effect** grid in the settings drawer (or from the System Tray):
 1. **Shooting Star** *(Default)*: Straight-line shooting star with a 4-point star head and a lingering fading light trail from word to word.
 2. **Constellation**: Connects consecutive lyric positions with delicate fading starlight hairlines and glowing anchor nodes.
 3. **Beat Pulse**: Expands audio-reactive concentric ripple rings whenever a word lands, paired with a minimal 28-bar horizon waveform along the bottom edge.
 4. **Minimal Drift**: Pure editorial typography with zero trails—words gently drift upward with smooth fade-in and fade-out.
+5. **ASCII Rain**: Subtle monochrome/album-tinted falling ASCII characters (`. : · ∶ ✦ + *`) reactive to system audio highs and energy.
 
 ---
 
-## 5. Typography, Sizing & Lyric Modes
+## 5. Typography, Sizing, Overlays & Lyric Modes
 
 - **Text Font**: Choose between **Cormorant** (editorial serif), **Playfair** (classic serif), **Clean Sans** (modern Windows UI), and **Mono** (monospace).
 - **Star & Trail Size (`0.5x – 2.5x`)**: Scales the shooting-star head, trail thickness, constellation nodes, and beat-pulse rings.
+- **Desktop Clock Overlay**: Minimal monospace `HH:MM · DAY DD` overlay in the top-left corner.
+- **ASCII Telemetry HUD**: Live `[mm:ss/mm:ss] [B:.. M:.. H:..] [60fps]` micro-readout along the bottom.
 - **Lyric Mode**:
   - **Word**: Pops each word across the screen with punctuation-aware breath pauses (commas, dashes, and sentence endings wait naturally).
   - **Phrase**: Displays full lyric lines at a time.
-- **Sync Offset (`-100ms` / `+100ms`)**: Fine-tune timing if a track's LRC file is slightly early or late (saved automatically).
+- **Per-Track Sync Offset (`-100ms` / `+100ms`)**: Fine-tune timing if a track's LRC file is slightly early or late. Offsets are saved **per track** automatically in `settings.json`.
 - **↻ Refetch**: Bypasses the local cache and re-fetches lyrics from [LRCLIB](https://lrclib.net/) if a song matched an off-timed version.
 - **▶ Demo**: Plays a built-in 32-second demo loop with a cosmic palette so you can test themes and effects without playing music.
 
@@ -83,14 +86,27 @@ Switch between 4 60-FPS Canvas effects from the **Visual Effect** grid in the se
 - **Detach & Restore Desktop**
 - **Quit & Restore Desktop** *(cleanly un-parents the wallpaper, repaints Windows desktop, and exits)*
 
-### Keyboard Shortcuts (Preview Window)
+### Keyboard Shortcuts & ASCII Command Palette (Preview Window)
+- `/` or `Ctrl+K`: Open the **ASCII Command Palette** (`theme album_full`, `effect ascii_matrix`, `font mono`, `offset -100`, `clock`, `hud`, `demo`, `refetch`, `wallpaper`, `detach`).
+- `T`: Cycle Theme (`Monochrome` → `Album Colors` → `Black + Album Lyrics`).
+- `E`: Cycle Visual Effect (`Shooting Star` → `Constellation` → `Beat Pulse` → `Minimal Drift` → `ASCII Rain`).
+- `M`: Toggle `Word` / `Phrase` mode.
+- `C`: Toggle Desktop Clock overlay.
+- `[` / `]`: Nudge per-track sync offset `-50ms` / `+50ms`.
+- `Space`: Toggle Demo Mode.
 - `H`: Toggle the bottom floating control dock.
-- `Esc`: Close the settings drawer.
+- `Esc`: Close the settings drawer or command palette.
 
-### CLI Flags
+### CLI Flags & Self-Diagnostics
 - `SpotifyWallpaperSync.exe` — Opens preview window.
 - `SpotifyWallpaperSync.exe --wallpaper` — Attaches directly behind desktop icons in borderless F11 mode.
 - `SpotifyWallpaperSync.exe --no-window` — Starts the backend server & tray icon without opening a browser window.
+- `SpotifyWallpaperSync.exe --theme <monochrome|album_full|album_lyrics>` — Launch with a specific theme.
+- `SpotifyWallpaperSync.exe --effect <shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix>` — Launch with a specific visual effect.
+- `SpotifyWallpaperSync.exe --status` — Prints live JSON state from the running instance.
+- `SpotifyWallpaperSync.exe --detach` — Detaches the active wallpaper without stopping the server.
+- `SpotifyWallpaperSync.exe --quit` — Cleanly shuts down the running instance and restores the desktop.
+- `SpotifyWallpaperSync.exe --doctor` — Runs an ASCII self-diagnostic check across WinRT GSMTC, Pillow, WASAPI audio, Tray, Browser, and Desktop Layer.
 
 ---
 

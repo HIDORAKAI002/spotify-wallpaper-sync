@@ -25,11 +25,12 @@
 | Feature | What It Does |
 | :--- | :--- |
 | 🎯 **Zero-API Live Sync** | Reads active track, album cover, and timestamps directly from Windows Media Controls (works with **Spotify**, **YouTube**, and **Chrome/Edge**) |
-| 🌠 **60 FPS Shooting-Star Canvas** | Smooth `easeOutCubic` star trails, collision-free word placement, and soft fade-in / fade-out typography |
-| 🌬️ **Breath-Aware Pacing** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/) and pauses naturally on commas, dashes, and sentence breaks |
+| 🌠 **5 Visual Effects (60 FPS)** | Switch between **Shooting Stars**, **Aurora Waves**, **Ember Sparks**, **Vinyl Rings**, and **ASCII Rain** (`ascii_matrix`) |
+| 🌬️ **Breath-Aware & Offset Memory** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/), pauses naturally on punctuation, and remembers per-track sync offsets |
 | 🎨 **Album-Art Color Themes** | Extracts dominant & vibrant colors from the playing song's cover art in real time |
 | 🎧 **Zero-Mic Audio Reactivity** | Captures system output via Windows WASAPI loopback for live EQ bars and beat-reactive glow |
-| 🖱️ **Desktop & Tray Controls** | Open live settings from the subtle right-edge arrow on your desktop or from the Windows System Tray |
+| ⌨️ **ASCII HUD & Command Palette** | Toggle minimal ASCII Clock, live `[mm:ss] [B/M/H] [60fps]` Telemetry HUD, keyboard shortcuts, and `/` or `Ctrl+K` command palette |
+| 🖱️ **Desktop, Tray & CLI** | Live settings drawer, System Tray Theme/Effect submenus, `--doctor` self-diagnostics, and `--status` / `--theme` / `--effect` CLI flags |
 
 ---
 

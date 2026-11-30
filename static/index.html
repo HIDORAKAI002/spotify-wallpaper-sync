@@ -12,6 +12,10 @@
 <body>
   <canvas id="stage"></canvas>
 
+  <!-- Minimal ASCII Clock & Telemetry HUD -->
+  <div class="ascii-clock hidden" id="asciiClock">00:00 · MON</div>
+  <div class="ascii-hud" id="asciiHud">[00:00/00:00] [B:0.00 M:0.00 H:0.00] [60fps]</div>
+
   <!-- Subtle bottom-left Now Playing badge -->
   <div class="now-playing" id="nowPlaying">
     <div class="np-eq" id="npEq"><span></span><span></span><span></span></div>
@@ -69,6 +73,7 @@
         <button class="sd-choice" data-effect="constellation">Constellation</button>
         <button class="sd-choice" data-effect="beat_pulse">Beat Pulse</button>
         <button class="sd-choice" data-effect="minimal_drift">Minimal Drift</button>
+        <button class="sd-choice" data-effect="ascii_matrix" style="grid-column: span 2;">ASCII Rain</button>
       </div>
     </div>
 
@@ -109,6 +114,14 @@
 
     <div class="sd-section">
       <label class="sd-toggle">
+        <input type="checkbox" id="sdClock" />
+        <span>Desktop clock overlay</span>
+      </label>
+      <label class="sd-toggle" style="margin-top: 6px;">
+        <input type="checkbox" id="sdHud" checked />
+        <span>ASCII telemetry HUD</span>
+      </label>
+      <label class="sd-toggle" style="margin-top: 6px;">
         <input type="checkbox" id="sdStartup" />
         <span>Run on Windows startup</span>
       </label>
@@ -123,6 +136,15 @@
       <button class="sd-choice" id="sdDemoBtn">▶ Demo</button>
       <button class="sd-choice sd-primary" id="sdWallpaperBtn">🖥️ Wallpaper</button>
     </div>
+  </div>
+
+  <!-- Minimal ASCII Command Palette (/ or Ctrl+K) -->
+  <div class="cmd-palette hidden" id="cmdPalette">
+    <div class="cmd-input-row">
+      <span class="cmd-prompt">&gt;</span>
+      <input type="text" id="cmdInput" placeholder="theme | effect | font | offset -100 | clock | hud | demo | refetch" autocomplete="off" />
+    </div>
+    <div class="cmd-hint">Enter to run · Esc to close · Keys: [T]heme [E]ffect [M]ode [C]lock [H]ide dock</div>
   </div>
 
   <div class="toast" id="toast"></div>

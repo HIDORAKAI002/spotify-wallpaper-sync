@@ -32,8 +32,13 @@ let demoMode = false;
 let wallpaperAttached = isWallpaperQuery;
 let activeTheme = "monochrome"; // "monochrome" | "album_full" | "album_lyrics"
 let activeFont = "cormorant";  // "cormorant" | "playfair" | "sans" | "mono"
-let activeEffect = "shooting_star"; // "shooting_star" | "constellation" | "beat_pulse" | "minimal_drift"
+let activeEffect = "shooting_star"; // "shooting_star" | "constellation" | "beat_pulse" | "minimal_drift" | "ascii_matrix"
+let showClock = false;
+let showHud = true;
 let starScale = 1.0;
+let fpsSamples = 0;
+let fpsLastTs = performance.now();
+let currentFps = 60;
 let lastThemeSetAt = 0;
 let autoPauseFullscreen = true;
 let pausedForFullscreen = false;
@@ -53,7 +58,9 @@ let anchorWall = performance.now() / 1000;
 let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireAt }
 let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
 let pulseRings = [];      // { x, y, startAt, maxR }
+let asciiDrops = [];      // { x, y, speed, ch }
 let scheduledIds = new Set();
+const ASCII_CHARS = [".", ":", "·", "∶", "✦", "+", "*"];
 let lastPivot = { x: W * 0.5, y: H * 0.45 };
 let lastArriveAt = -1;
 let hasLastPivot = false;
@@ -411,6 +418,34 @@ function render() {
     }
   }
 
+  // ASCII Rain (5th visual effect)
+  if (activeEffect === "ascii_matrix") {
+    const targetDrops = 38;
+    while (asciiDrops.length < targetDrops) {
+      asciiDrops.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        speed: 0.45 + Math.random() * 1.15,
+        ch: ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)],
+      });
+    }
+    const boost = 1 + (audioState.energy || 0) * 1.8;
+    ctx.save();
+    ctx.font = `500 ${Math.round(13 * Math.max(0.8, starScale))}px "Cascadia Mono", Consolas, monospace`;
+    ctx.textAlign = "center";
+    for (const dr of asciiDrops) {
+      dr.y += dr.speed * boost;
+      if (dr.y > H + 20) {
+        dr.y = -16;
+        dr.x = Math.random() * W;
+        dr.ch = ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)];
+      }
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.08 + (audioState.highs || 0) * 0.14})`;
+      ctx.fillText(dr.ch, dr.x, dr.y);
+    }
+    ctx.restore();
+  }
+
   // Beat Pulse Rings + Minimal Horizon Audio Waveform
   for (let i = pulseRings.length - 1; i >= 0; i--) {
     const pr = pulseRings[i];
@@ -487,12 +522,44 @@ function render() {
     ctx.restore();
   }
 
-  // Mini EQ bars in Now Playing badge
+  // Mini EQ bars in Now Playing badge + ASCII Clock & Telemetry HUD
   const eqBars = $("npEq").children;
   if (eqBars.length === 3) {
     eqBars[0].style.height = `${Math.max(4, Math.round(4 + audioState.bass * 10))}px`;
     eqBars[1].style.height = `${Math.max(4, Math.round(4 + audioState.mids * 10))}px`;
     eqBars[2].style.height = `${Math.max(4, Math.round(4 + audioState.highs * 10))}px`;
+  }
+
+  fpsSamples++;
+  const nowPerf = performance.now();
+  if (nowPerf - fpsLastTs >= 500) {
+    currentFps = Math.round((fpsSamples * 1000) / (nowPerf - fpsLastTs));
+    fpsSamples = 0;
+    fpsLastTs = nowPerf;
+  }
+
+  const fmtTime = (sec) => {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  if ($("asciiHud")) {
+    $("asciiHud").classList.toggle("hidden", !showHud);
+    if (showHud) {
+      const b = (audioState.bass || 0).toFixed(2);
+      const m = (audioState.mids || 0).toFixed(2);
+      const h = (audioState.highs || 0).toFixed(2);
+      $("asciiHud").textContent = `[${fmtTime(songTime)}/${fmtTime(trackState.duration_sec)}] [B:${b} M:${m} H:${h}] [${currentFps}fps]`;
+    }
+  }
+  if ($("asciiClock")) {
+    $("asciiClock").classList.toggle("hidden", !showClock);
+    if (showClock) {
+      const dt = new Date();
+      const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+      const hh = String(dt.getHours()).padStart(2, "0");
+      const mm = String(dt.getMinutes()).padStart(2, "0");
+      $("asciiClock").textContent = `${hh}:${mm} · ${days[dt.getDay()]} ${dt.getDate()}`;
+    }
   }
 
   rafId = requestAnimationFrame(render);
@@ -574,6 +641,14 @@ function connectWS() {
       }
       if (typeof d.exclusive_wallpaper_mode === "boolean" && $("sdExclusive") && (performance.now() - lastThemeSetAt > 600)) {
         $("sdExclusive").checked = d.exclusive_wallpaper_mode;
+      }
+      if (typeof d.show_clock === "boolean" && (performance.now() - lastThemeSetAt > 600)) {
+        showClock = d.show_clock;
+        if ($("sdClock")) $("sdClock").checked = showClock;
+      }
+      if (typeof d.show_hud === "boolean" && (performance.now() - lastThemeSetAt > 600)) {
+        showHud = d.show_hud;
+        if ($("sdHud")) $("sdHud").checked = showHud;
       }
       if (typeof d.auto_pause_fullscreen === "boolean") {
         autoPauseFullscreen = d.auto_pause_fullscreen;
@@ -765,6 +840,22 @@ $("sdStarRange").oninput = (e) => {
   sendWS({ action: "set_star_scale", star_scale: starScale });
 };
 
+if ($("sdClock")) {
+  $("sdClock").onchange = (e) => {
+    showClock = e.target.checked;
+    lastThemeSetAt = performance.now();
+    sendWS({ action: "set_clock", enabled: showClock });
+  };
+}
+
+if ($("sdHud")) {
+  $("sdHud").onchange = (e) => {
+    showHud = e.target.checked;
+    lastThemeSetAt = performance.now();
+    sendWS({ action: "set_hud", enabled: showHud });
+  };
+}
+
 if ($("sdStartup")) {
   $("sdStartup").onchange = (e) => {
     lastThemeSetAt = performance.now();
@@ -797,9 +888,100 @@ function revealDock() {
   hideTimer = setTimeout(() => $("controlDock").classList.add("hidden"), 3800);
 }
 window.addEventListener("mousemove", revealDock);
+function toggleCmdPalette(force) {
+  const pal = $("cmdPalette");
+  if (!pal) return;
+  const open = typeof force === "boolean" ? force : pal.classList.contains("hidden");
+  pal.classList.toggle("hidden", !open);
+  if (open && $("cmdInput")) {
+    $("cmdInput").value = "";
+    $("cmdInput").focus();
+  }
+}
+
+function runPaletteCommand(raw) {
+  const parts = raw.trim().toLowerCase().split(/\s+/);
+  const cmd = parts[0];
+  const arg = parts[1];
+  if (!cmd) return;
+  if (cmd === "theme" && ["monochrome", "album_full", "album_lyrics"].includes(arg)) {
+    activeTheme = arg; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_theme", theme: arg }); showToast(`Theme: ${arg}`);
+  } else if (cmd === "effect" && ["shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"].includes(arg)) {
+    activeEffect = arg; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_effect", effect_style: arg }); showToast(`Effect: ${arg}`);
+  } else if (cmd === "font" && ["cormorant", "playfair", "sans", "mono"].includes(arg)) {
+    activeFont = arg; lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_font", font_family: arg }); showToast(`Font: ${arg}`);
+  } else if (cmd === "mode" && ["word", "line"].includes(arg)) {
+    setDisplayMode(arg);
+  } else if (cmd === "offset" && arg !== undefined && !isNaN(parseInt(arg, 10))) {
+    sendWS({ action: "set_offset", offset_ms: parseInt(arg, 10) });
+  } else if (cmd === "clock") {
+    showClock = !showClock; lastThemeSetAt = performance.now();
+    sendWS({ action: "set_clock", enabled: showClock });
+  } else if (cmd === "hud") {
+    showHud = !showHud; lastThemeSetAt = performance.now();
+    sendWS({ action: "set_hud", enabled: showHud });
+  } else if (cmd === "demo") {
+    sendWS({ action: "toggle_demo", enabled: !demoMode });
+  } else if (cmd === "refetch") {
+    sendWS({ action: "refetch_lyrics" }); showToast("Refreshing lyrics...");
+  } else if (cmd === "wallpaper" || cmd === "detach") {
+    toggleWallpaperAttach();
+  } else {
+    showToast(`Unknown command: ${cmd}`);
+  }
+}
+
+if ($("cmdInput")) {
+  $("cmdInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      runPaletteCommand(e.target.value);
+      toggleCmdPalette(false);
+    } else if (e.key === "Escape") {
+      toggleCmdPalette(false);
+    }
+    e.stopPropagation();
+  });
+}
+
 window.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() === "h") $("controlDock").classList.toggle("hidden");
-  if (e.key === "Escape") toggleSettingsDrawer(false);
+  if (document.activeElement === $("cmdInput")) return;
+  const k = e.key.toLowerCase();
+  if (e.key === "/" || (e.ctrlKey && k === "k")) {
+    e.preventDefault();
+    toggleCmdPalette();
+  } else if (k === "h") {
+    $("controlDock").classList.toggle("hidden");
+  } else if (k === "t") {
+    const order = ["monochrome", "album_full", "album_lyrics"];
+    activeTheme = order[(order.indexOf(activeTheme) + 1) % order.length];
+    lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_theme", theme: activeTheme });
+    showToast(`Theme: ${activeTheme}`);
+  } else if (k === "e") {
+    const order = ["shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"];
+    activeEffect = order[(order.indexOf(activeEffect) + 1) % order.length];
+    lastThemeSetAt = performance.now(); applyThemeUI();
+    sendWS({ action: "set_effect", effect_style: activeEffect });
+    showToast(`Effect: ${activeEffect}`);
+  } else if (k === "m") {
+    setDisplayMode(displayMode === "word" ? "line" : "word");
+  } else if (k === "c") {
+    showClock = !showClock; lastThemeSetAt = performance.now();
+    sendWS({ action: "set_clock", enabled: showClock });
+  } else if (e.key === "[") {
+    sendWS({ action: "set_offset", offset_ms: syncOffsetMs - 50 });
+  } else if (e.key === "]") {
+    sendWS({ action: "set_offset", offset_ms: syncOffsetMs + 50 });
+  } else if (e.key === " ") {
+    e.preventDefault();
+    sendWS({ action: "toggle_demo", enabled: !demoMode });
+  } else if (e.key === "Escape") {
+    toggleSettingsDrawer(false);
+    toggleCmdPalette(false);
+  }
 });
 if (isWallpaperQuery) {
   $("controlDock").classList.add("hidden");

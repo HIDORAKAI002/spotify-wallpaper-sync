@@ -32,21 +32,39 @@ class WallpaperTray:
         on_settings: Callable[[], None],
         on_detach: Callable[[], None],
         on_quit: Callable[[], None],
+        on_set_theme: Optional[Callable[[str], None]] = None,
+        on_set_effect: Optional[Callable[[str], None]] = None,
     ):
         self._on_preview = on_preview
         self._on_wallpaper = on_wallpaper
         self._on_settings = on_settings
         self._on_detach = on_detach
         self._on_quit = on_quit
+        self._on_set_theme = on_set_theme
+        self._on_set_effect = on_set_effect
         self._icon: Optional["pystray.Icon"] = None
         self._thread: Optional[threading.Thread] = None
 
     def start(self):
         if not HAS_TRAY or self._icon is not None:
             return
+        theme_menu = pystray.Menu(
+            pystray.MenuItem("Monochrome", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("monochrome"))),
+            pystray.MenuItem("Album Colors", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("album_full"))),
+            pystray.MenuItem("Black + Album Lyrics", lambda _i, _m: self._run_async(lambda: self._on_set_theme and self._on_set_theme("album_lyrics"))),
+        )
+        effect_menu = pystray.Menu(
+            pystray.MenuItem("Shooting Star", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("shooting_star"))),
+            pystray.MenuItem("Constellation", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("constellation"))),
+            pystray.MenuItem("Beat Pulse", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("beat_pulse"))),
+            pystray.MenuItem("Minimal Drift", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("minimal_drift"))),
+            pystray.MenuItem("ASCII Rain", lambda _i, _m: self._run_async(lambda: self._on_set_effect and self._on_set_effect("ascii_matrix"))),
+        )
         menu = pystray.Menu(
             pystray.MenuItem("Open Preview Window", lambda _i, _m: self._run_async(self._on_preview), default=True),
             pystray.MenuItem("Wallpaper Settings (Live)", lambda _i, _m: self._run_async(self._on_settings)),
+            pystray.MenuItem("Theme", theme_menu),
+            pystray.MenuItem("Visual Effect", effect_menu),
             pystray.MenuItem("Set as Live Wallpaper", lambda _i, _m: self._run_async(self._on_wallpaper)),
             pystray.MenuItem("Detach & Restore Desktop", lambda _i, _m: self._run_async(self._on_detach)),
             pystray.Menu.SEPARATOR,

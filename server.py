@@ -34,7 +34,7 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 PORT = 8787
 VALID_THEMES = {"monochrome", "album_full", "album_lyrics"}
 VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
-VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift"}
+VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"}
 DEMO_PALETTE = {
     "bg": "#0b091a",
     "fg": "#ebe8ff",
@@ -59,11 +59,14 @@ class WallpaperSyncServer:
         self.demo_start_ts: float = time.monotonic()
         self.demo_lyrics: dict = build_demo_lyrics()
         self.sync_offset_ms: int = 0
+        self.track_offsets: dict[str, int] = {}
         self.theme: str = "monochrome"
         self.font_family: str = "cormorant"
         self.effect_style: str = "shooting_star"
         self.star_scale: float = 1.0
         self.display_mode: str = "word"
+        self.show_clock: bool = False
+        self.show_hud: bool = True
         self.auto_pause_fullscreen: bool = False
         self.paused_for_fullscreen: bool = False
         self.run_on_startup: bool = is_run_on_startup_enabled()
@@ -98,6 +101,15 @@ class WallpaperSyncServer:
                     pass
                 if "auto_pause_fullscreen" in data:
                     self.auto_pause_fullscreen = bool(data["auto_pause_fullscreen"])
+                if "show_clock" in data:
+                    self.show_clock = bool(data["show_clock"])
+                if "show_hud" in data:
+                    self.show_hud = bool(data["show_hud"])
+                if isinstance(data.get("track_offsets"), dict):
+                    self.track_offsets = {
+                        str(k): int(v) for k, v in data["track_offsets"].items()
+                        if isinstance(v, (int, float))
+                    }
                 if "exclusive_wallpaper_mode" in data:
                     self.exclusive_wallpaper_mode = bool(data["exclusive_wallpaper_mode"])
                 if "run_on_startup" in data:
@@ -117,6 +129,9 @@ class WallpaperSyncServer:
                     "star_scale": self.star_scale,
                     "display_mode": self.display_mode,
                     "sync_offset_ms": self.sync_offset_ms,
+                    "track_offsets": self.track_offsets,
+                    "show_clock": self.show_clock,
+                    "show_hud": self.show_hud,
                     "auto_pause_fullscreen": self.auto_pause_fullscreen,
                     "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
                     "run_on_startup": self.run_on_startup,
@@ -163,7 +178,7 @@ class WallpaperSyncServer:
             "track": track,
             "lyrics_status": lyr_status,
             "lyrics_track_id": "demo::fox" if self.demo_mode else self.current_track_id,
-            "sync_offset_ms": self.sync_offset_ms,
+            "sync_offset_ms": self.track_offsets.get(self.current_track_id, self.sync_offset_ms) if (not self.demo_mode and self.current_track_id) else self.sync_offset_ms,
             "demo_mode": self.demo_mode,
             "wallpaper_attached": self.host.is_attached,
             "theme": self.theme,
@@ -171,6 +186,8 @@ class WallpaperSyncServer:
             "effect_style": self.effect_style,
             "star_scale": self.star_scale,
             "display_mode": self.display_mode,
+            "show_clock": self.show_clock,
+            "show_hud": self.show_hud,
             "auto_pause_fullscreen": self.auto_pause_fullscreen,
             "paused_for_fullscreen": self.paused_for_fullscreen,
             "run_on_startup": self.run_on_startup,
@@ -278,9 +295,21 @@ async def ws_handler(req):
                 await app_state.broadcast({"type": "lyrics", "track_id": tid2, "data": lyr2})
             elif act == "set_offset":
                 try:
-                    app_state.sync_offset_ms = int(data.get("offset_ms", 0))
+                    val = int(data.get("offset_ms", 0))
                 except (TypeError, ValueError):
                     continue
+                if not app_state.demo_mode and app_state.current_track_id:
+                    app_state.track_offsets[app_state.current_track_id] = val
+                else:
+                    app_state.sync_offset_ms = val
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_clock":
+                app_state.show_clock = bool(data.get("enabled", not app_state.show_clock))
+                app_state._save_settings()
+                await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "set_hud":
+                app_state.show_hud = bool(data.get("enabled", not app_state.show_hud))
                 app_state._save_settings()
                 await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
             elif act == "set_theme":
@@ -405,12 +434,34 @@ async def on_startup(app):
         if app_state._loop:
             asyncio.run_coroutine_threadsafe(app_state.broadcast({"type": "open_settings"}), app_state._loop)
 
+    def _tray_set_theme(t: str):
+        if t in VALID_THEMES:
+            app_state.theme = t
+            app_state._save_settings()
+            if app_state._loop:
+                asyncio.run_coroutine_threadsafe(
+                    app_state.broadcast({"type": "tick", "data": app_state._active_payload()}),
+                    app_state._loop,
+                )
+
+    def _tray_set_effect(ef: str):
+        if ef in VALID_EFFECTS:
+            app_state.effect_style = ef
+            app_state._save_settings()
+            if app_state._loop:
+                asyncio.run_coroutine_threadsafe(
+                    app_state.broadcast({"type": "tick", "data": app_state._active_payload()}),
+                    app_state._loop,
+                )
+
     tray = WallpaperTray(
         on_preview=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}", wallpaper_mode=False),
         on_wallpaper=lambda: app_state.host.launch_window(f"http://127.0.0.1:{PORT}?wallpaper=1", wallpaper_mode=True),
         on_settings=_open_live_settings,
         on_detach=app_state.host.detach,
         on_quit=_quit_all,
+        on_set_theme=_tray_set_theme,
+        on_set_effect=_tray_set_effect,
     )
     tray.start()
     app["tray"] = tray
@@ -500,7 +551,74 @@ async def _serve(url: str, wallpaper_arg: bool, no_window: bool):
         await runner.cleanup()
 
 
+def _run_doctor():
+    from spotify_media import HAS_GSMTC, HAS_PIL
+    from audio_analyzer import HAS_AUDIO
+    from tray_icon import HAS_TRAY
+    from wallpaper_host import _find_browser_exe, _find_desktop_layer
+
+    browser = _find_browser_exe()
+    parent_hwnd, _ = _find_desktop_layer()
+    checks = [
+        ("WinRT GSMTC", HAS_GSMTC, "Windows media tracking"),
+        ("Pillow (PIL)", HAS_PIL, "Album-art color extraction"),
+        ("WASAPI Audio", HAS_AUDIO, "pyaudiowpatch loopback FFT"),
+        ("System Tray", HAS_TRAY, "pystray notification icon"),
+        ("App Browser", bool(browser), browser or "Edge/Chrome not found"),
+        ("Desktop Layer", bool(parent_hwnd), hex(parent_hwnd) if parent_hwnd else "Progman/WorkerW not found"),
+    ]
+    print("+--------------------+--------+----------------------------------------------+")
+    print("| Component          | Status | Details                                      |")
+    print("+--------------------+--------+----------------------------------------------+")
+    for name, ok, detail in checks:
+        st = "OK" if ok else "FAIL"
+        print(f"| {name:<18} | {st:<6} | {str(detail)[:44]:<44} |")
+    print("+--------------------+--------+----------------------------------------------+")
+
+
+def _cli_arg_value(flag: str) -> str | None:
+    if flag in sys.argv:
+        idx = sys.argv.index(flag)
+        if idx + 1 < len(sys.argv):
+            return sys.argv[idx + 1]
+    return None
+
+
 if __name__ == "__main__":
+    if "--doctor" in sys.argv:
+        _run_doctor()
+        sys.exit(0)
+    if "--status" in sys.argv:
+        try:
+            raw = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/state", timeout=2.0).read().decode("utf-8")
+            print(json.dumps(json.loads(raw), indent=2))
+        except Exception as e:
+            print(json.dumps({"running": False, "error": str(e)}))
+        sys.exit(0)
+    if "--detach" in sys.argv:
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/wallpaper/detach", data=b"{}", method="POST")
+            print(urllib.request.urlopen(req, timeout=3.0).read().decode("utf-8"))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(0)
+    if "--quit" in sys.argv:
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/shutdown", data=b"{}", method="POST")
+            print(urllib.request.urlopen(req, timeout=3.0).read().decode("utf-8"))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(0)
+
+    theme_arg = _cli_arg_value("--theme")
+    if theme_arg in VALID_THEMES:
+        app_state.theme = theme_arg
+        app_state._save_settings()
+    effect_arg = _cli_arg_value("--effect")
+    if effect_arg in VALID_EFFECTS:
+        app_state.effect_style = effect_arg
+        app_state._save_settings()
+
     wallpaper_arg = "--wallpaper" in sys.argv
     no_window = "--no-window" in sys.argv
     url = f"http://127.0.0.1:{PORT}" + ("?wallpaper=1" if wallpaper_arg else "")

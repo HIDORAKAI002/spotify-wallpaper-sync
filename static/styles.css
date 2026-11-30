@@ -377,3 +377,89 @@ html, body {
   accent-color: var(--theme-accent, #ffffff);
   cursor: pointer;
 }
+
+/* Technical Minimal ASCII Clock & Telemetry HUD */
+.ascii-clock {
+  position: fixed;
+  top: 24px;
+  left: 28px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  color: var(--theme-fg, #ffffff);
+  opacity: 0.52;
+  z-index: 10;
+  pointer-events: none;
+  transition: opacity 0.25s var(--ease);
+}
+
+.ascii-clock.hidden {
+  opacity: 0;
+}
+
+.ascii-hud {
+  position: fixed;
+  bottom: 33px;
+  left: 340px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--theme-fg, #ffffff);
+  opacity: 0.36;
+  z-index: 10;
+  pointer-events: none;
+  transition: opacity 0.25s var(--ease);
+}
+
+.ascii-hud.hidden {
+  opacity: 0;
+}
+
+/* Minimal ASCII Command Palette */
+.cmd-palette {
+  position: fixed;
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, 90vw);
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(6, 6, 9, 0.94);
+  border: 1px solid var(--theme-accent, rgba(255, 255, 255, 0.24));
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  z-index: 60;
+}
+
+.cmd-palette.hidden {
+  display: none;
+}
+
+.cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmd-prompt {
+  color: var(--theme-accent, #ffffff);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+#cmdInput {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.cmd-hint {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.45);
+}
