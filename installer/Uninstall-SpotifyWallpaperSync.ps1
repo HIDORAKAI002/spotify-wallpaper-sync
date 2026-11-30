@@ -10,6 +10,12 @@ Get-Process -Name "SpotifyWallpaperSync" | Stop-Process -Force
 Start-Sleep -Milliseconds 600
 
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "SpotifyWallpaperSync"
+$BinDir = Join-Path $InstallDir "bin"
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($UserPath) {
+    $Cleaned = ($UserPath -split ";" | Where-Object { $_ -and $_ -ne $BinDir }) -join ";"
+    [Environment]::SetEnvironmentVariable("Path", $Cleaned, "User")
+}
 Remove-Item -Recurse -Force $StartMenuDir
 Remove-Item -Force $DesktopLnk
 Remove-Item -Recurse -Force $InstallDir

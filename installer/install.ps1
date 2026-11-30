@@ -1,0 +1,117 @@
+$ErrorActionPreference = "Stop"
+
+$AppName = "Spotify Wallpaper Sync"
+$ExeName = "SpotifyWallpaperSync.exe"
+$RepoRaw = "https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/installer"
+$ReleaseUrl = "https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/latest/download/$ExeName"
+$InstallDir = Join-Path $env:LOCALAPPDATA "SpotifyWallpaperSync"
+$BinDir = Join-Path $InstallDir "bin"
+$TargetExe = Join-Path $InstallDir $ExeName
+$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$AppName"
+
+Write-Host ""
+Write-Host "+------------------------------------------+" -ForegroundColor Cyan
+Write-Host "|  Spotify Wallpaper Sync :: Quick Install |" -ForegroundColor White
+Write-Host "+------------------------------------------+" -ForegroundColor Cyan
+Write-Host ""
+
+# Stop any running instance cleanly
+try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 2 | Out-Null } catch {}
+Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
+
+# 1. Copy local EXE if running from repo, otherwise download latest from GitHub Releases
+$LocalExe = if ($PSScriptRoot) { Join-Path (Split-Path $PSScriptRoot -Parent) "dist\$ExeName" } else { "" }
+if ($LocalExe -and (Test-Path $LocalExe)) {
+    Write-Host "[1/4] Installing local build to $InstallDir..." -ForegroundColor Green
+    Copy-Item $LocalExe $TargetExe -Force
+} else {
+    Write-Host "[1/4] Downloading latest $ExeName from GitHub Releases..." -ForegroundColor Green
+    Invoke-WebRequest -Uri $ReleaseUrl -OutFile $TargetExe -UseBasicParsing
+}
+
+# 2. Install update & uninstall scripts
+Write-Host "[2/4] Installing update & uninstall helpers..." -ForegroundColor Green
+$UpdatePath = Join-Path $InstallDir "update.ps1"
+$UninstallPath = Join-Path $InstallDir "Uninstall-SpotifyWallpaperSync.ps1"
+foreach ($pair in @(
+    @{ Name = "update.ps1"; Dst = $UpdatePath },
+    @{ Name = "Uninstall-SpotifyWallpaperSync.ps1"; Dst = $UninstallPath }
+)) {
+    $LocalHelper = if ($PSScriptRoot) { Join-Path $PSScriptRoot $pair.Name } else { "" }
+    if ($LocalHelper -and (Test-Path $LocalHelper)) {
+        Copy-Item $LocalHelper $pair.Dst -Force
+    } else {
+        Invoke-WebRequest -Uri "$RepoRaw/$($pair.Name)" -OutFile $pair.Dst -UseBasicParsing
+    }
+}
+
+# 3. Create 'spotifysync' CLI shim and add bin/ to User PATH
+Write-Host "[3/4] Registering 'spotifysync' CLI command..." -ForegroundColor Green
+$ShimContent = @"
+@echo off
+setlocal
+if /I "%~1"=="update" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\SpotifyWallpaperSync\update.ps1"
+    exit /b %ERRORLEVEL%
+)
+if /I "%~1"=="uninstall" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\SpotifyWallpaperSync\Uninstall-SpotifyWallpaperSync.ps1"
+    exit /b %ERRORLEVEL%
+)
+if "%~1"=="" (
+    start "" "%LOCALAPPDATA%\SpotifyWallpaperSync\SpotifyWallpaperSync.exe" --wallpaper
+    exit /b 0
+)
+"%LOCALAPPDATA%\SpotifyWallpaperSync\SpotifyWallpaperSync.exe" %*
+"@
+Set-Content -Path (Join-Path $BinDir "spotifysync.cmd") -Value $ShimContent -Encoding ASCII
+
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $UserPath) { $UserPath = "" }
+$PathParts = $UserPath -split ";" | Where-Object { $_ -and $_.Trim() -ne "" }
+if ($PathParts -notcontains $BinDir) {
+    $NewPath = ($PathParts + $BinDir) -join ";"
+    [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+    $env:Path = "$env:Path;$BinDir"
+}
+
+# 4. Create Start Menu & Desktop shortcuts
+Write-Host "[4/4] Creating Start Menu & Desktop shortcuts..." -ForegroundColor Green
+$Wsh = New-Object -ComObject WScript.Shell
+
+$ScPreview = $Wsh.CreateShortcut((Join-Path $StartMenuDir "$AppName.lnk"))
+$ScPreview.TargetPath = $TargetExe
+$ScPreview.WorkingDirectory = $InstallDir
+$ScPreview.Save()
+
+$ScWallpaper = $Wsh.CreateShortcut((Join-Path $StartMenuDir "$AppName (Live Wallpaper).lnk"))
+$ScWallpaper.TargetPath = $TargetExe
+$ScWallpaper.Arguments = "--wallpaper"
+$ScWallpaper.WorkingDirectory = $InstallDir
+$ScWallpaper.Save()
+
+$ScUninst = $Wsh.CreateShortcut((Join-Path $StartMenuDir "Uninstall $AppName.lnk"))
+$ScUninst.TargetPath = "powershell.exe"
+$ScUninst.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$UninstallPath`""
+$ScUninst.WorkingDirectory = $InstallDir
+$ScUninst.Save()
+
+$DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "$AppName.lnk"
+$ScDesk = $Wsh.CreateShortcut($DesktopLnk)
+$ScDesk.TargetPath = $TargetExe
+$ScDesk.Arguments = "--wallpaper"
+$ScDesk.WorkingDirectory = $InstallDir
+$ScDesk.Save()
+
+Write-Host ""
+Write-Host "Installed! Launching Spotify Wallpaper Sync..." -ForegroundColor Cyan
+Write-Host "  Update anytime:  spotifysync update" -ForegroundColor Gray
+Write-Host "  Diagnostics:     spotifysync --doctor" -ForegroundColor Gray
+Write-Host "  Uninstall:       spotifysync uninstall" -ForegroundColor Gray
+Write-Host ""
+Start-Process -FilePath $TargetExe -ArgumentList "--wallpaper"

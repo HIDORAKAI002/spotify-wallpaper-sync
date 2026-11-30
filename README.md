@@ -48,7 +48,24 @@ Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star 
 
 ## 🚀 Quick Start
 
-### Option 1: One-Click Windows Installer *(Recommended)*
+### Option 1: 1-Line Install & Update *(Recommended)*
+Open PowerShell and run:
+```powershell
+irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/installer/install.ps1 | iex
+```
+That downloads the latest EXE, adds shortcuts, and registers the **`spotifysync`** command in your terminal:
+- **Update anytime:** `spotifysync update` *(or `irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/installer/update.ps1 | iex`)*
+- **Diagnostics:** `spotifysync --doctor`
+- **Uninstall:** `spotifysync uninstall`
+
+> **Using Scoop?**
+> ```powershell
+> scoop bucket add spotifysync https://github.com/HIDORAKAI002/spotify-wallpaper-sync
+> scoop install spotify-wallpaper-sync
+> scoop update spotify-wallpaper-sync
+> ```
+
+### Option 2: Local Windows Installer
 1. Clone or download the repo and double-click **`installer/Setup.bat`**.
 2. It installs `SpotifyWallpaperSync.exe` to `%LOCALAPPDATA%\SpotifyWallpaperSync\`, adds Start Menu & Desktop shortcuts, and optionally enables Windows startup.
 
