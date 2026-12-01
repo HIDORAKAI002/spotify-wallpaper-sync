@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Spotify Wallpaper Sync</string>
+    <string name="wallpaper_description">Live synced lyrics, album-art themes, and shooting-star visuals.</string>
+    <string name="media_listener_label">Spotify Wallpaper Sync Media Reader</string>
+</resources>
