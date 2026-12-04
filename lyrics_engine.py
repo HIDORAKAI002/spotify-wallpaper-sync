@@ -21,7 +21,12 @@ WORD_TAG_RE = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)")
 
 def _clean_query(text: str) -> str:
     text = re.sub(r"\(.*?\)|\[.*?\]", "", text or "")
-    text = re.sub(r"\s*-\s*(remastered|radio edit|live|single version|feat\..*).*", "", text, flags=re.I)
+    text = re.sub(
+        r"\s*[-|—]\s*(remastered|radio edit|live|single version|slowed(\s*(and|&|\+)\s*reverb)?|reverb|sped\s*up|nightcore|instrumental|acoustic|karaoke|lofi|8d(\s*audio)?|tiktok.*|official.*|audio|feat\..*).*",
+        "",
+        text,
+        flags=re.I,
+    )
     return text.strip()
 
 
@@ -206,6 +211,33 @@ class LyricsEngine:
                                     synced_lrc = synced_candidates[0]["syncedLyrics"]
                                 if not synced_lrc and items and not plain_lrc:
                                     plain_lrc = items[0].get("plainLyrics")
+
+                # 3. Title-only fallback for YouTube/slowed/repost uploaders when artist differs
+                if not synced_lrc and not plain_lrc:
+                    q_title = _clean_query(title) or title.strip()
+                    if len(q_title) >= 3:
+                        async with session.get(
+                            "https://lrclib.net/api/search",
+                            params={"track_name": q_title},
+                        ) as resp:
+                            if resp.status == 200:
+                                items = await resp.json()
+                                if isinstance(items, list) and items:
+                                    synced_candidates = [it for it in items if it.get("syncedLyrics")]
+                                    if duration_sec > 20 and synced_candidates:
+                                        near = [
+                                            it for it in synced_candidates
+                                            if abs((it.get("duration") or duration_sec) - duration_sec) <= 50
+                                        ]
+                                        if near:
+                                            synced_candidates = near
+                                        synced_candidates.sort(
+                                            key=lambda it: abs((it.get("duration") or duration_sec) - duration_sec)
+                                        )
+                                    if synced_candidates:
+                                        synced_lrc = synced_candidates[0]["syncedLyrics"]
+                                    elif not plain_lrc:
+                                        plain_lrc = next((it.get("plainLyrics") for it in items if it.get("plainLyrics")), None)
         except Exception as e:
             return {"status": "error", "error": str(e) or type(e).__name__, "lines": [], "words": []}
 

@@ -48,6 +48,11 @@ class MediaFallbackTitleTests(unittest.TestCase):
         )
         self.assertIsNone(unrelated)
 
+    def test_lyrics_clean_query_strips_slowed_and_reverb(self):
+        import lyrics_engine
+        self.assertEqual(lyrics_engine._clean_query("KU LO SA - slowed and reverb"), "KU LO SA")
+        self.assertEqual(lyrics_engine._clean_query("Blinding Lights (Sped Up)"), "Blinding Lights")
+
 
 class MediaKeyFallbackTests(unittest.TestCase):
     def test_rejects_unknown_commands(self):

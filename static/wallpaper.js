@@ -223,24 +223,27 @@ function scheduleUpcomingLyrics(songTime) {
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
     const previous = items[index - 1];
-    // Start the next journey when the preceding lyric arrives, capped for long gaps.
-    const leadTime = previous ? Math.max(0.34, Math.min(4, item.start - previous.start)) : 0.34;
+    // Tightly sync shooting star flight to arrive right as the lyric begins.
+    const gap = previous ? Math.max(0.24, item.start - previous.start) : 0.30;
+    const leadTime = Math.max(0.24, Math.min(0.85, gap * 0.85));
     const id = displayMode === "word" ? item.id : `line-${item.idx}`;
     if (scheduledIds.has(id)) continue;
 
-    if (item.start - leadTime <= songTime && item.start >= songTime - 1.2) {
+    const itemEnd = Math.max(item.start, item.end || item.start);
+    if (item.start - leadTime <= songTime && itemEnd >= songTime - 0.35) {
       scheduledIds.add(id);
       const pos = pickCleanPosition(lastPivot.x, lastPivot.y + pOff);
       const pivotX = pos.x;
       const pivotY = pos.y - pOff;
 
-      const arriveAt = Math.max(songTime + 0.08, item.start);
+      const arriveAt = item.start >= songTime - 0.05
+        ? item.start
+        : Math.min(Math.max(songTime + 0.04, item.start), Math.max(songTime + 0.04, itemEnd - 0.1));
       let startAt = item.start - leadTime;
       if (hasLastPivot && lastArriveAt > 0) {
-        startAt = Math.max(startAt, Math.min(arriveAt - 0.10, lastArriveAt + 0.01));
-      } else {
-        startAt = Math.min(startAt, songTime);
+        startAt = Math.max(startAt, Math.min(arriveAt - 0.14, lastArriveAt));
       }
+      startAt = Math.min(startAt, arriveAt - 0.14);
 
       const prevNx = lastPivot.nx !== undefined ? lastPivot.nx : lastPivot.x / Math.max(1, W);
       const prevNy = lastPivot.ny !== undefined ? lastPivot.ny : lastPivot.y / Math.max(1, H);
@@ -406,9 +409,13 @@ function applyThemeUI() {
 }
 
 const EMOJI_WORDS = {
-  love: "♥️", heart: "♥️", home: "🏠", house: "🏠", icecream: "🍦", ice: "🍦",
-  star: "⭐", stars: "⭐", moon: "🌙", sun: "☀️", fire: "🔥", rain: "🌧️",
-  flower: "🌸", flowers: "🌸", dream: "💭", music: "🎵", dancing: "💃"
+  love: "♥️", heart: "♥️", hearts: "♥️", home: "🏠", house: "🏠", icecream: "🍦", ice: "🍦",
+  star: "⭐", stars: "⭐", moon: "🌙", sun: "☀️", fire: "🔥", burn: "🔥", rain: "🌧️",
+  flower: "🌸", flowers: "🌸", dream: "💭", dreams: "💭", music: "🎵", sing: "🎵", song: "🎵",
+  dancing: "💃", dance: "💃", night: "🌌", sky: "✨", light: "✨", lights: "✨", dark: "🌑",
+  eyes: "👀", tears: "💧", cry: "💧", time: "⏳", clock: "⏳", baby: "💫", kiss: "💋",
+  world: "🌍", angel: "😇", devil: "😈", gold: "✨", ocean: "🌊", sea: "🌊", fly: "🕊️",
+  cold: "❄️", snow: "❄️", hot: "🔥", party: "🪩", broken: "💔", smile: "😊", soul: "✨"
 };
 
 function emojiForText(text) {
@@ -518,8 +525,9 @@ function syncPrimaryHudLayout() {
     hud.style.top = `${Math.round(pv.y + 18)}px`;
   }
   if (clk) {
-    clk.style.left = `${Math.round(pv.x + 24)}px`;
-    clk.style.bottom = `${Math.round(bottomEdge + 18)}px`;
+    clk.style.left = `${Math.round(pv.x + pv.width * 0.5)}px`;
+    clk.style.top = `${Math.round(pv.y + pv.height * 0.15)}px`;
+    clk.style.bottom = "";
   }
 }
 
@@ -527,7 +535,7 @@ function lyricViews() {
   const views = monitorViews();
   if (visualOptions.screen_layout === "split" && views.length > 1) return views.slice(1);
   if (visualOptions.screen_layout === "lyrics_all") return views;
-  if (visualOptions.screen_layout === "art_all") return [];
+  if (visualOptions.screen_layout === "art_all" && views.length > 1) return [];
   return [primaryView()];
 }
 
@@ -838,15 +846,16 @@ function render() {
   const beatBreath = theme.useGlow ? (audioState.beat_strength || 0) * 0.035 : 0;
   for (let i = activeNodes.length - 1; i >= 0; i--) {
     const n = activeNodes[i];
-    if (songTime < n.arriveAt) continue;
+    if (songTime < n.arriveAt - 0.04) continue;
 
-    const age = songTime - n.arriveAt;
+    const age = Math.max(0, songTime - (n.arriveAt - 0.04));
     const rem = n.expireAt - songTime;
 
-    const fadeIn = easeOutCubic(Math.min(1, age / 0.22));
+    const fadeIn = easeOutCubic(Math.min(1, age / 0.18));
     const fadeOut = Math.pow(Math.min(1, rem / 0.75), 1.4);
     const alpha = fadeIn * fadeOut;
     const isCurrent = displayMode === "word" && songTime < n.wordEnd;
+    const isActiveLine = displayMode === "line" && songTime < n.wordEnd + 0.25;
     const animationScale = visualOptions.text_animation === "pop" && !reducedMotion.matches ? 0.7 + 0.3 * easeOutCubic(Math.min(1, age / 0.3)) : 0.92 + 0.08 * fadeIn;
     const scale = (animationScale + beatBreath) * (isCurrent ? 1.3 : 1);
     const driftY = activeEffect === "minimal_drift" ? -age * 14 : 0;
@@ -870,7 +879,7 @@ function render() {
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
     ctx.fillText(n.text, 0, 0);
     const emoji = visualOptions.emoji === "off" ? "" : emojiForText(n.text);
-    const sprite = emoji && isCurrent ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
+    const sprite = emoji && (isCurrent || isActiveLine) ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
     if (sprite) {
       const esize = Math.round(fontSize * 0.72);
       const ey = -fontSize * 0.95 - (reducedMotion.matches ? 0 : Math.sin(age * 3) * 4);
@@ -885,6 +894,25 @@ function render() {
     ctx.fillRect(0, 0, vw, vh);
   }
   ctx.restore();
+  }
+
+  // Ensure audio visualizer renders on primary display even if lyricViews() is empty (e.g., multi-monitor art_all)
+  if ((activeEffect === "beat_pulse" || visualOptions.visualizer) && trackState.is_playing && lyricViews().length === 0) {
+    const pv = primaryView();
+    const bars = 28;
+    const span = Math.min(520, pv.width * 0.36);
+    const startX = pv.x + (pv.width - span) * 0.5;
+    const baseY = pv.y + pv.height - 36;
+    ctx.save();
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.28)`;
+    for (let b = 0; b < bars; b++) {
+      const norm = b / (bars - 1);
+      const band = norm < 0.33 ? audioState.bass : norm < 0.66 ? audioState.mids : audioState.highs;
+      const wave = 0.55 + 0.45 * Math.sin(songTime * 6 + b * 0.7);
+      const bh = Math.max(3, (4 + band * 26 * wave) * starScale);
+      ctx.fillRect(startX + norm * span, baseY - bh, 2.5, bh);
+    }
+    ctx.restore();
   }
 
   // Mini EQ bars in Now Playing badge + ASCII Clock & Telemetry HUD
@@ -922,10 +950,11 @@ function render() {
       const clockKey = `${dt.getHours()}:${dt.getMinutes()}:${dt.getDate()}`;
       if (clockKey !== lastClockKey) {
         lastClockKey = clockKey;
-        const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+        const days = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
+        const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
         const hh = String(dt.getHours()).padStart(2, "0");
         const mm = String(dt.getMinutes()).padStart(2, "0");
-        domAsciiClock.textContent = `${hh}:${mm} · ${days[dt.getDay()]} ${dt.getDate()}`;
+        domAsciiClock.innerHTML = `<div class="ascii-clock-time">${hh}:${mm}</div><div class="ascii-clock-date">${days[dt.getDay()]} · ${months[dt.getMonth()]} ${dt.getDate()}</div>`;
       }
     }
   }
@@ -934,11 +963,25 @@ function render() {
 }
 rafId = requestAnimationFrame(render);
 
-// --- WebSocket Connection ---
+// --- WebSocket Connection + Auto-Connect & Timing Healer Worker ---
+let lastWsMessageAt = performance.now();
+let wsReconnectTimer = null;
+let serverLyricsStatus = "idle";
+let desktopSliderDragging = false;
+
 function connectWS() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  clearTimeout(wsReconnectTimer);
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    lastWsMessageAt = performance.now();
+  };
+  ws.onerror = () => {
+    try { ws.close(); } catch {}
+  };
   ws.onmessage = (ev) => {
+    lastWsMessageAt = performance.now();
     const msg = JSON.parse(ev.data);
     if (msg.type === "lyrics") {
       lyricsData = msg.data || { status: "idle", lines: [], words: [] };
@@ -964,10 +1007,26 @@ function connectWS() {
         arrowBtn.classList.toggle("hover-active", overArrow);
       }
 
+      if (dm.down && desktopSliderDragging) {
+        const rangeEl = $("sdStarRange");
+        if (rangeEl) {
+          const rect = rangeEl.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (cx - rect.left) / Math.max(1, rect.width)));
+          const val = (0.5 + ratio * 2.0).toFixed(1);
+          if (rangeEl.value !== val) {
+            rangeEl.value = val;
+            rangeEl.oninput({ target: rangeEl });
+          }
+        }
+      } else if (!dm.down) {
+        desktopSliderDragging = false;
+      }
+
       if (dm.clicked) {
         const el = document.elementFromPoint(cx, cy);
         if (el) {
           if (el.id === "sdStarRange") {
+            desktopSliderDragging = true;
             const rect = el.getBoundingClientRect();
             const ratio = Math.max(0, Math.min(1, (cx - rect.left) / Math.max(1, rect.width)));
             const val = (0.5 + ratio * 2.0).toFixed(1);
@@ -987,6 +1046,7 @@ function connectWS() {
       toggleSettingsDrawer(true);
     } else if (msg.type === "tick") {
       const d = msg.data;
+      serverLyricsStatus = d.lyrics_status || "idle";
       window.dispatchEvent(new CustomEvent("sws:tick", { detail: d }));
       monitorLayout = d.monitor_layout || null;
       audioState = d.audio || audioState;
@@ -1155,9 +1215,42 @@ function connectWS() {
       }
     }
   };
-  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onclose = () => {
+    ws = null;
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = setTimeout(connectWS, 1000);
+  };
 }
 connectWS();
+
+// Auto-connect, lyric sync & timing self-healer worker
+setInterval(() => {
+  const nowPerf = performance.now();
+  if (!window.__swsAndroidBridgeInstalled) {
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      connectWS();
+    } else if (ws.readyState === WebSocket.OPEN && (nowPerf - lastWsMessageAt > 4500)) {
+      try { ws.close(); } catch {}
+      ws = null;
+      connectWS();
+    }
+  }
+  if (trackState.has_thumbnail && trackState.track_id && albumCoverTrackId !== trackState.track_id) {
+    loadAlbumCover(trackState.track_id);
+  }
+  if (!demoMode && trackState.track_id && (serverLyricsStatus === "synced" || serverLyricsStatus === "estimated") && lyricsTrackId !== trackState.track_id && nowPerf - lastLyricsPullAt > 1200) {
+    lastLyricsPullAt = nowPerf;
+    sendWS({ action: "get_lyrics" });
+  }
+  if (trackState.is_playing && displayMode !== "chat" && (lyricsData.lines || []).length > 0 && activeNodes.length === 0) {
+    const st = getCurrentSongTime();
+    const hasActiveNow = (lyricsData.lines || []).some(ln => ln.start <= st && (ln.end || ln.start) >= st - 0.35);
+    if (hasActiveNow) {
+      resetVisualTimeline();
+      scheduleUpcomingLyrics(st);
+    }
+  }
+}, 1500);
 
 // --- Controls & Auto-Hide Dock ---
 function sendWS(obj) {
@@ -1275,6 +1368,10 @@ document.querySelectorAll("[data-effect]").forEach((btn) => {
     activeEffect = btn.dataset.effect;
     lastThemeSetAt = performance.now();
     applyThemeUI();
+    if (displayMode !== "chat") {
+      resetVisualTimeline();
+      scheduleUpcomingLyrics(getCurrentSongTime());
+    }
     sendWS({ action: "set_effect", effect_style: activeEffect });
     showToast(`Effect: ${btn.textContent}`);
   };

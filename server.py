@@ -239,6 +239,8 @@ class WallpaperSyncServer:
         last_exclusive_check = 0.0
         last_fs_check = 0.0
         last_monitor_check = 0.0
+        last_heal_check = 0.0
+        last_mouse_down = False
         media_task = None
         loop = asyncio.get_running_loop()
         while True:
@@ -268,19 +270,45 @@ class WallpaperSyncServer:
                     last_media_poll = now
                     media_task = asyncio.create_task(self._poll_media())
 
+                # Auto-heal transient failed/missing lyric fetches while track is playing
+                if now - last_heal_check >= 6.0:
+                    last_heal_check = now
+                    if (
+                        self.current_track_id
+                        and not self.demo_mode
+                        and self.current_lyrics.get("status") in ("error", "idle")
+                        and (self._lyrics_task is None or self._lyrics_task.done())
+                    ):
+                        snap = self.media.snapshot()
+                        if snap.get("track_id") == self.current_track_id and snap.get("title"):
+                            self._lyrics_task = asyncio.create_task(
+                                self._fetch_and_broadcast_lyrics(self.current_track_id, snap)
+                            )
+
                 if self.ws_clients:
                     if self.host.is_attached and not self.paused_for_fullscreen:
                         mouse = await loop.run_in_executor(None, self.mouse_bridge.poll, self.host.attached_hwnd)
                         near = bool(mouse["on_desktop"] and mouse["near_arrow"])
                         near_island = bool(mouse["on_desktop"] and mouse.get("near_island"))
-                        if (mouse["on_desktop"] and mouse["clicked"]) or near or self._last_near_arrow or near_island or self._last_near_island:
+                        mouse_down = bool(mouse["on_desktop"] and mouse.get("down"))
+                        if (
+                            (mouse["on_desktop"] and mouse["clicked"])
+                            or mouse_down
+                            or last_mouse_down
+                            or near
+                            or self._last_near_arrow
+                            or near_island
+                            or self._last_near_island
+                        ):
                             await self.broadcast({"type": "desktop_mouse", "data": mouse})
                         self._last_near_arrow = near
                         self._last_near_island = near_island
-                    elif self._last_near_arrow or self._last_near_island:
+                        last_mouse_down = mouse_down
+                    elif self._last_near_arrow or self._last_near_island or last_mouse_down:
                         self._last_near_arrow = False
                         self._last_near_island = False
-                        await self.broadcast({"type": "desktop_mouse", "data": {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}})
+                        last_mouse_down = False
+                        await self.broadcast({"type": "desktop_mouse", "data": {"on_desktop": False, "clicked": False, "down": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}})
                     await self.broadcast({"type": "tick", "data": self._active_payload()})
                 await asyncio.sleep(0.45 if self.paused_for_fullscreen else 0.033)  # ~30 FPS (throttled when paused)
             except asyncio.CancelledError:

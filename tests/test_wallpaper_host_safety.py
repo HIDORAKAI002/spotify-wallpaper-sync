@@ -68,7 +68,7 @@ class WallpaperHostSafetyTests(unittest.TestCase):
             return len(buf.value)
 
         with patch.object(host.user32, "IsWindow", return_value=True), \
-             patch.object(host.user32, "GetAsyncKeyState", return_value=0), \
+             patch.object(host.user32, "GetAsyncKeyState", return_value=0x8000), \
              patch.object(host.user32, "GetCursorPos", side_effect=fake_cursor), \
              patch.object(host.user32, "WindowFromPoint", return_value=500), \
              patch.object(host.user32, "GetAncestor", return_value=500), \
@@ -77,6 +77,7 @@ class WallpaperHostSafetyTests(unittest.TestCase):
             mouse = bridge.poll(12345)
 
         self.assertTrue(mouse["on_desktop"])
+        self.assertTrue(mouse["down"])
         self.assertTrue(mouse["near_arrow"])
         self.assertFalse(mouse["near_island"])
 

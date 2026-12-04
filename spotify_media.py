@@ -6,6 +6,7 @@ import datetime
 import inspect
 import io
 import math
+import re
 import time
 from typing import Optional
 import aiohttp
@@ -139,6 +140,23 @@ def _extract_palette_from_bytes(raw_bytes: bytes) -> dict:
         }
     except Exception:
         return dict(DEFAULT_PALETTE)
+
+
+async def _fetch_cleaned_itunes_metadata(title: str, artist: str) -> Optional[dict]:
+    clean_t = re.sub(r"\(.*?\)|\[.*?\]", "", title or "")
+    clean_t = re.sub(
+        r"\s*[-|—]\s*(remastered|radio edit|live|single version|slowed(\s*(and|&|\+)\s*reverb)?|reverb|sped\s*up|nightcore|instrumental|acoustic|karaoke|lofi|8d(\s*audio)?|tiktok.*|official.*|audio|feat\..*).*",
+        "",
+        clean_t,
+        flags=re.I,
+    ).strip() or (title or "").strip()
+    clean_a = (artist or "").split(",")[0].strip()
+    meta = await fetch_itunes_track_metadata(clean_t, clean_a)
+    if (not meta or not meta.get("artwork_bytes")) and (clean_t != title or clean_a):
+        meta2 = await fetch_itunes_track_metadata(clean_t, "")
+        if meta2 and (not meta or meta2.get("artwork_bytes")):
+            meta = meta2
+    return meta
 
 
 class SpotifyMediaTracker:
@@ -411,7 +429,7 @@ class SpotifyMediaTracker:
                     except Exception:
                         raw_art = None
 
-            meta = await fetch_itunes_track_metadata(title, artist)
+            meta = await _fetch_cleaned_itunes_metadata(title, artist)
             if meta:
                 album = meta.get("album") or ""
                 dur = _safe_float(meta.get("duration_sec"), 0.0)
@@ -703,12 +721,34 @@ class SpotifyMediaTracker:
     async def _update_palette_bg(self, tid: str, props):
         try:
             res = await self._read_thumbnail_palette(props)
+            if res is None and tid == self.track_id and self.title:
+                cached = self._fallback_meta_cache.get(tid)
+                if cached and cached.get("artwork_bytes"):
+                    res = (cached.get("palette") or dict(DEFAULT_PALETTE), cached["artwork_bytes"])
+                else:
+                    meta = await _fetch_cleaned_itunes_metadata(self.title, self.artist)
+                    if meta and meta.get("artwork_bytes"):
+                        raw_art = meta["artwork_bytes"]
+                        loop = asyncio.get_running_loop()
+                        pal = await loop.run_in_executor(None, _extract_palette_from_bytes, raw_art)
+                        self._fallback_meta_cache[tid] = {
+                            "album": meta.get("album") or "",
+                            "duration_sec": _safe_float(meta.get("duration_sec"), 0.0),
+                            "artwork_bytes": raw_art,
+                            "palette": pal,
+                        }
+                        self._fallback_meta_cache.move_to_end(tid)
+                        while len(self._fallback_meta_cache) > 32:
+                            self._fallback_meta_cache.popitem(last=False)
+                        res = (pal, raw_art)
             if res is not None and tid == self.track_id:
                 pal, raw = res
                 self.palette = pal
                 self.thumbnail_bytes = raw
                 self.thumbnail_track_id = tid
                 self._palette_track_id = tid
+            elif tid == self.track_id:
+                self._palette_retry_at = time.monotonic() + 8.0
         except asyncio.CancelledError:
             pass
         except Exception:

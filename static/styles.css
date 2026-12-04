@@ -381,19 +381,38 @@ html, body {
   cursor: pointer;
 }
 
-/* Technical Minimal ASCII Clock & Telemetry HUD */
+/* Windows-style Centered Desktop Clock */
 .ascii-clock {
   position: fixed;
-  top: 24px;
-  left: 28px;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 13px;
-  letter-spacing: 0.14em;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   color: var(--theme-fg, #ffffff);
-  opacity: 0.52;
-  z-index: 10;
+  opacity: 0.78;
+  z-index: 8;
   pointer-events: none;
+  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.52);
   transition: opacity 0.25s var(--ease);
+}
+
+.ascii-clock-time {
+  font-size: clamp(64px, 9vw, 124px);
+  font-weight: 300;
+  line-height: 0.96;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ascii-clock-date {
+  margin-top: 8px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(12px, 1.25vw, 17px);
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.72;
 }
 
 .ascii-clock.hidden {

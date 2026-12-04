@@ -571,7 +571,7 @@ class DesktopMouseBridge:
     def poll(self, attached_hwnd: int) -> dict:
         if not attached_hwnd or not user32.IsWindow(attached_hwnd):
             self._was_down = False
-            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
+            return {"on_desktop": False, "clicked": False, "down": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
         try:
             state = user32.GetAsyncKeyState(VK_LBUTTON)
             is_down = bool(state & 0x8000)
@@ -587,7 +587,7 @@ class DesktopMouseBridge:
 
             pt = wt.POINT()
             if not user32.GetCursorPos(ctypes.byref(pt)):
-                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
+                return {"on_desktop": False, "clicked": False, "down": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
             under = user32.WindowFromPoint(pt)
             root = user32.GetAncestor(under, GA_ROOT) if under else 0
@@ -606,7 +606,7 @@ class DesktopMouseBridge:
                 or cls_root.value in desktop_classes
             )
             if not on_desktop:
-                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
+                return {"on_desktop": False, "clicked": False, "down": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
             if self._monitor_layout is None or now - self._monitor_layout_at >= 2.0:
                 self._monitor_layout = get_monitor_layout()
@@ -638,13 +638,14 @@ class DesktopMouseBridge:
             return {
                 "on_desktop": True,
                 "clicked": clicked_edge and in_mon,
+                "down": bool(is_down and in_mon),
                 "x": rx,
                 "y": ry,
                 "near_arrow": near_arrow,
                 "near_island": near_island,
             }
         except Exception:
-            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
+            return {"on_desktop": False, "clicked": False, "down": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
 
 def set_run_on_startup(enabled: bool) -> bool:
