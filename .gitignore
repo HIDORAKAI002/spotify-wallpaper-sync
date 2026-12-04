@@ -26,3 +26,10 @@ env/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Android build & synced static copy
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/app/src/main/res/drawable/app_logo.png
