@@ -34,6 +34,7 @@ class WallpaperTray:
         on_quit: Callable[[], None],
         on_set_theme: Optional[Callable[[str], None]] = None,
         on_set_effect: Optional[Callable[[str], None]] = None,
+        on_update: Optional[Callable[[], None]] = None,
     ):
         self._on_preview = on_preview
         self._on_wallpaper = on_wallpaper
@@ -42,8 +43,21 @@ class WallpaperTray:
         self._on_quit = on_quit
         self._on_set_theme = on_set_theme
         self._on_set_effect = on_set_effect
+        self._on_update = on_update
+        self._update_version = ""
+        self._update_available = False
         self._icon: Optional["pystray.Icon"] = None
         self._thread: Optional[threading.Thread] = None
+
+    def set_update_info(self, latest_version: str, available: bool):
+        changed = (self._update_version != (latest_version or "")) or (self._update_available != bool(available))
+        self._update_version = latest_version or ""
+        self._update_available = bool(available and self._update_version)
+        if changed and self._icon is not None:
+            try:
+                self._icon.update_menu()
+            except Exception:
+                pass
 
     def start(self):
         if not HAS_TRAY or self._icon is not None:
@@ -68,6 +82,11 @@ class WallpaperTray:
             pystray.MenuItem("Visual Effect", effect_menu),
             pystray.MenuItem("Set as Live Wallpaper", lambda _i, _m: self._run_async(self._on_wallpaper)),
             pystray.MenuItem("Detach & Restore Desktop", lambda _i, _m: self._run_async(self._on_detach)),
+            pystray.MenuItem(
+                lambda _item: f"Update to v{self._update_version}" if self._update_version else "Update Available",
+                lambda _i, _m: self._run_async(lambda: self._on_update and self._on_update()),
+                visible=lambda _item: self._update_available,
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit & Restore Desktop", lambda _i, _m: self._run_async(self._quit)),
         )

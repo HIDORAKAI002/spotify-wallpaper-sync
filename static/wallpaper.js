@@ -1019,6 +1019,16 @@ function connectWS() {
       lyricsTrackId = msg.track_id || "";
       resetVisualTimeline();
       window.dispatchEvent(new CustomEvent("sws:lyrics", { detail: msg }));
+    } else if (msg.type === "update_status") {
+      syncUpdateUI(msg.data);
+      const u = msg.data || {};
+      if (u.update_available && u.latest_version) {
+        showToast(`Update available: v${u.latest_version}`);
+      } else if (u.error) {
+        showToast("Update check failed (offline/rate-limited)");
+      } else {
+        showToast(`Up to date (v${u.current_version || "1.0.1"})`);
+      }
     } else if (msg.type === "media_control_result") {
       window.dispatchEvent(new CustomEvent("sws:media_control_result", { detail: msg }));
     } else if (msg.type === "desktop_mouse" && isWallpaperQuery) {
@@ -1209,9 +1219,10 @@ function connectWS() {
         anchorPos += diff * 0.25;
       }
 
-      const statusSig = `${tr.title || ""}|${tr.artist || ""}|${demoMode ? 1 : 0}|${d.lyrics_status || ""}|${tr.is_playing ? 1 : 0}|${syncOffsetMs}|${wallpaperAttached ? 1 : 0}`;
+      const statusSig = `${tr.title || ""}|${tr.artist || ""}|${demoMode ? 1 : 0}|${d.lyrics_status || ""}|${tr.is_playing ? 1 : 0}|${syncOffsetMs}|${wallpaperAttached ? 1 : 0}|${d.update?.latest_version || ""}|${d.update?.update_available ? 1 : 0}`;
       if (statusSig !== lastStatusUiSig) {
         lastStatusUiSig = statusSig;
+        syncUpdateUI(d.update);
         $("npTitle").textContent = tr.title || "Waiting for Spotify...";
         $("npArtist").textContent = tr.artist || "Play any track on Spotify or click Try Demo";
         const badge = $("npBadge");
@@ -1493,6 +1504,42 @@ if ($("sdRefetchBtn")) {
   };
 }
 
+let lastUpdateSig = "";
+function syncUpdateUI(u) {
+  if (!u) return;
+  const sig = `${u.current_version || ""}|${u.latest_version || ""}|${u.update_available ? 1 : 0}`;
+  if (sig === lastUpdateSig) return;
+  lastUpdateSig = sig;
+  const verEl = $("sdVersionTag");
+  if (verEl && u.current_version) verEl.textContent = `v${u.current_version}`;
+  const btn = $("sdUpdateBtn");
+  if (btn) {
+    btn.hidden = !u.update_available;
+    if (u.update_available && u.latest_version) {
+      btn.textContent = `⬆ Update to v${u.latest_version}`;
+    }
+  }
+}
+
+if ($("sdUpdateBtn")) {
+  $("sdUpdateBtn").onclick = async () => {
+    showToast("Starting update...");
+    try {
+      const r = await fetch("/api/update/apply", { method: "POST" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+    } catch {
+      sendWS({ action: "apply_update" });
+    }
+  };
+}
+
+if ($("sdCheckUpdateBtn")) {
+  $("sdCheckUpdateBtn").onclick = () => {
+    sendWS({ action: "check_updates" });
+    showToast("Checking GitHub releases...");
+  };
+}
+
 $("sdStarRange").oninput = (e) => {
   starScale = parseFloat(e.target.value) || 1.0;
   lastThemeSetAt = performance.now();
@@ -1612,6 +1659,13 @@ function runPaletteCommand(raw) {
     sendWS({ action: "toggle_demo", enabled: !demoMode });
   } else if (cmd === "refetch") {
     sendWS({ action: "refetch_lyrics" }); showToast("Refreshing lyrics...");
+  } else if (cmd === "update") {
+    if ($("sdUpdateBtn") && !$("sdUpdateBtn").hidden) {
+      $("sdUpdateBtn").click();
+    } else {
+      sendWS({ action: "check_updates" });
+      showToast("Checking GitHub releases...");
+    }
   } else if (cmd === "wallpaper" || cmd === "attach") {
     toggleWallpaperAttach("attach");
   } else if (cmd === "detach") {

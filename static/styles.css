@@ -544,6 +544,12 @@ body.android-host .control-dock { bottom: 68px; }
 .sd-toggle { min-height: 28px; }
 .sd-toggle input { accent-color: var(--theme-accent, #fff); }
 .sd-section.sd-actions { flex-wrap: wrap; }
+.sd-update-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.sd-update-btn { width: 100%; font-weight: 600; }
+.sd-update-btn[hidden] { display: none; }
+.sd-version-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #9a9ba6; }
+.sd-link-btn { border: 0; background: transparent; color: var(--theme-accent, #fff); font: 600 11px var(--font-ui); cursor: pointer; padding: 2px 4px; opacity: 0.85; }
+.sd-link-btn:hover { opacity: 1; text-decoration: underline; }
 .sd-choice:focus-visible, .sd-tab:focus-visible, .sd-cycle:focus-visible, .sd-close:focus-visible, .ascii-arrow-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (max-width: 650px) {
   .control-dock { left: 12px; right: 12px; bottom: 12px; flex-wrap: wrap; justify-content: center; border-radius: 16px; }

@@ -22,6 +22,7 @@ from wallpaper_host import (
     kill_competing_wallpapers,
 )
 from tray_icon import WallpaperTray
+from updater import APP_VERSION, check_latest_release, default_update_state, launch_self_update
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if getattr(sys, "frozen", False):
@@ -101,6 +102,9 @@ class WallpaperSyncServer:
         self.paused_for_fullscreen: bool = False
         self.run_on_startup: bool = is_run_on_startup_enabled()
         self.exclusive_wallpaper_mode: bool = False
+        self.update_info: dict = default_update_state()
+        self._tray_ref = None
+        self._update_task: asyncio.Task | None = None
         self._lyrics_task: asyncio.Task | None = None
         self._launch_timer: threading.Timer | None = None
         self._stop_event: asyncio.Event | None = None
@@ -231,6 +235,7 @@ class WallpaperSyncServer:
             "paused_for_fullscreen": self.paused_for_fullscreen,
             "run_on_startup": self.run_on_startup,
             "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
+            "update": self.update_info,
             "audio": self.audio.snapshot(),
         }
 
@@ -240,6 +245,7 @@ class WallpaperSyncServer:
         last_fs_check = 0.0
         last_monitor_check = 0.0
         last_heal_check = 0.0
+        last_update_check = time.monotonic() - 297.0  # first check ~3s after startup, then every 5 min
         last_reattach_attempt = 0.0
         last_mouse_down = False
         media_task = None
@@ -289,6 +295,10 @@ class WallpaperSyncServer:
                             self._lyrics_task = asyncio.create_task(
                                 self._fetch_and_broadcast_lyrics(self.current_track_id, snap)
                             )
+
+                if now - last_update_check >= 300.0 and (self._update_task is None or self._update_task.done()):
+                    last_update_check = now
+                    self._update_task = asyncio.create_task(self.refresh_update_status())
 
                 if self.ws_clients:
                     if self.host.is_attached and not self.paused_for_fullscreen:
@@ -364,6 +374,16 @@ class WallpaperSyncServer:
                     await self.broadcast({"type": "lyrics", "track_id": tid, "data": fetched})
         except asyncio.CancelledError:
             pass
+
+    async def refresh_update_status(self) -> dict:
+        info = await check_latest_release(APP_VERSION)
+        changed = info != self.update_info
+        self.update_info = info
+        if self._tray_ref is not None:
+            self._tray_ref.set_update_info(info.get("latest_version", ""), bool(info.get("update_available")))
+        if changed and self.ws_clients:
+            await self.broadcast({"type": "tick", "data": self._active_payload()})
+        return info
 
 
 app_state: WallpaperSyncServer | None = None
@@ -503,6 +523,14 @@ async def ws_handler(req):
                     kill_competing_wallpapers()
                 app_state._save_settings()
                 await app_state.broadcast({"type": "tick", "data": app_state._active_payload()})
+            elif act == "check_updates":
+                info = await app_state.refresh_update_status()
+                await ws.send_str(json.dumps({"type": "update_status", "data": info}))
+            elif act == "apply_update":
+                res = await asyncio.get_running_loop().run_in_executor(
+                    None, launch_self_update, app_state.update_info
+                )
+                await ws.send_str(json.dumps({"type": "update_started", "data": res}))
     finally:
         app_state.ws_clients.discard(ws)
     return ws
@@ -584,6 +612,18 @@ async def api_shutdown(_req):
     return web.json_response({"ok": True})
 
 
+async def api_update_check(_req):
+    info = await app_state.refresh_update_status()
+    return web.json_response(info)
+
+
+async def api_update_apply(_req):
+    res = await asyncio.get_running_loop().run_in_executor(
+        None, launch_self_update, app_state.update_info
+    )
+    return web.json_response(res)
+
+
 async def on_startup(app):
     st = get_app_state()
     st._loop = asyncio.get_running_loop()
@@ -633,7 +673,9 @@ async def on_startup(app):
         on_quit=_quit_all,
         on_set_theme=_tray_set_theme,
         on_set_effect=_tray_set_effect,
+        on_update=lambda: launch_self_update(st.update_info),
     )
+    st._tray_ref = tray
     tray.start()
     app["tray"] = tray
 
@@ -666,6 +708,12 @@ async def on_shutdown(app):
             await st._lyrics_task
         except asyncio.CancelledError:
             pass
+    if st._update_task and not st._update_task.done():
+        st._update_task.cancel()
+        try:
+            await st._update_task
+        except asyncio.CancelledError:
+            pass
     st.audio.stop()
     await st.media.shutdown()
     loop = asyncio.get_running_loop()
@@ -686,6 +734,8 @@ def create_app():
     app.router.add_post("/api/wallpaper/attach", api_attach)
     app.router.add_post("/api/wallpaper/detach", api_detach)
     app.router.add_post("/api/wallpaper/launch", api_launch)
+    app.router.add_post("/api/update/check", api_update_check)
+    app.router.add_post("/api/update/apply", api_update_apply)
     app.router.add_post("/api/shutdown", api_shutdown)
     app.router.add_static("/static", STATIC_DIR)
     return app
