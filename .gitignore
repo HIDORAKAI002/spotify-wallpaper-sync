@@ -33,3 +33,6 @@ android/build/
 android/app/build/
 android/app/src/main/assets/www/
 android/app/src/main/res/drawable/app_logo.png
+
+# Rendered showreel MP4 deliverables & QC stills (generated locally via npm run showreel:4k)
+renders/
