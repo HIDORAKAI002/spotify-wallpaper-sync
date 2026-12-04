@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "remotion render src/index.ts PromoVideo out/promo.mp4 --codec h264 --crf 17 --overwrite"
+    "studio": "remotion studio",
+    "build": "remotion render src/index.ts PromoVideo out/promo.mp4 --codec h264 --crf 16 --overwrite"
   },
   "dependencies": {
     "@remotion/cli": "4.0.548",
