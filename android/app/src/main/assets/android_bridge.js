@@ -2,7 +2,7 @@
   if (window.__swsAndroidBridgeInstalled) return;
   window.__swsAndroidBridgeInstalled = true;
 
-  var activeSocket = null;
+  var sockets = [];
 
   function AndroidWebSocket(url) {
     this.url = url;
@@ -11,7 +11,7 @@
     this.onmessage = null;
     this.onclose = null;
     this.onerror = null;
-    activeSocket = this;
+    sockets.push(this);
     var self = this;
     setTimeout(function () {
       if (self.onopen) self.onopen({ type: "open" });
@@ -30,15 +30,18 @@
   };
   AndroidWebSocket.prototype.close = function () {
     this.readyState = 3;
+    sockets = sockets.filter(function (socket) { return socket !== this; }, this);
     if (this.onclose) this.onclose({ type: "close" });
   };
 
   window.WebSocket = AndroidWebSocket;
 
   window.__androidPush = function (jsonStr) {
-    if (activeSocket && activeSocket.onmessage) {
-      activeSocket.onmessage({ data: jsonStr });
-    }
+    sockets.slice().forEach(function (socket) {
+      if (socket.readyState === AndroidWebSocket.OPEN && socket.onmessage) {
+        socket.onmessage({ data: jsonStr });
+      }
+    });
   };
 
   var origFetch = window.fetch ? window.fetch.bind(window) : null;

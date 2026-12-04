@@ -27,8 +27,12 @@ class MediaTrackerService : NotificationListenerService() {
             return flat.split(":").any { it.equals(cn, ignoreCase = true) }
         }
 
+        private var lastRebindAttemptMs = 0L
+
         fun requestRebindIfNeeded(context: Context) {
-            if (instance == null && isNotificationAccessEnabled(context)) {
+            val now = SystemClock.elapsedRealtime()
+            if (instance == null && now - lastRebindAttemptMs >= 5000 && isNotificationAccessEnabled(context)) {
+                lastRebindAttemptMs = now
                 try {
                     requestRebind(ComponentName(context, MediaTrackerService::class.java))
                 } catch (_: Exception) {
@@ -36,7 +40,9 @@ class MediaTrackerService : NotificationListenerService() {
             }
         }
 
+        private var currentController: MediaController? = null
         private var lastArtTrackId: String = ""
+        private var lastArtAttemptMs = 0L
         private var cachedPalette: JSONObject = PaletteExtractor.defaultPalette()
         private var cachedThumbBytes: ByteArray? = null
 
@@ -52,6 +58,7 @@ class MediaTrackerService : NotificationListenerService() {
                 if (controllers.isNullOrEmpty()) return emptySnapshot()
 
                 val chosen = pickController(controllers) ?: return emptySnapshot()
+                currentController = chosen
                 val meta = chosen.metadata
                 val pb = chosen.playbackState
 
@@ -72,15 +79,22 @@ class MediaTrackerService : NotificationListenerService() {
                 if (durationSec > 0.0) posSec = min(durationSec, posSec)
 
                 val trackId = if (title.isNotEmpty()) "${artist.lowercase()}::${title.lowercase()}" else ""
-                if (trackId != lastArtTrackId) {
+                val now = SystemClock.elapsedRealtime()
+                if (trackId != lastArtTrackId || (trackId.isNotEmpty() && cachedThumbBytes == null && now - lastArtAttemptMs >= 1500)) {
                     lastArtTrackId = trackId
+                    lastArtAttemptMs = now
                     val art: Bitmap? = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                         ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                         ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
                     cachedPalette = PaletteExtractor.extract(art)
-                    cachedThumbBytes = art?.let { bmp ->
+                    cachedThumbBytes = art?.let { src ->
+                        val maxSide = max(src.width, src.height)
+                        val scaled = if (maxSide > 512) {
+                            val s = 512.0f / maxSide.toFloat()
+                            Bitmap.createScaledBitmap(src, max(1, (src.width * s).toInt()), max(1, (src.height * s).toInt()), true)
+                        } else src
                         ByteArrayOutputStream().use { out ->
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
                             out.toByteArray()
                         }
                     }
@@ -115,7 +129,44 @@ class MediaTrackerService : NotificationListenerService() {
             return list.firstOrNull { it.packageName.contains("spotify", ignoreCase = true) } ?: list.firstOrNull()
         }
 
-        private fun emptySnapshot() = TrackSnapshot(
+        fun playbackCapabilities(): JSONObject {
+            val actions = currentController?.playbackState?.actions ?: 0L
+            fun supports(flag: Long) = actions and flag != 0L
+            return JSONObject().apply {
+                put("play", supports(PlaybackState.ACTION_PLAY))
+                put("pause", supports(PlaybackState.ACTION_PAUSE))
+                put("toggle", supports(PlaybackState.ACTION_PLAY_PAUSE))
+                put("next", supports(PlaybackState.ACTION_SKIP_TO_NEXT))
+                put("previous", supports(PlaybackState.ACTION_SKIP_TO_PREVIOUS))
+            }
+        }
+
+        fun control(command: String): JSONObject {
+            val controller = currentController
+            val allowed = playbackCapabilities().optBoolean(command, false)
+            if (controller == null || !allowed) return JSONObject().put("ok", false).put("error", "Playback command unavailable")
+            return try {
+                val controls = controller.transportControls
+                when (command) {
+                    "play" -> controls.play()
+                    "pause" -> controls.pause()
+                    "toggle" -> if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) controls.pause() else controls.play()
+                    "next" -> controls.skipToNext()
+                    "previous" -> controls.skipToPrevious()
+                    else -> return JSONObject().put("ok", false).put("error", "Unknown command")
+                }
+                JSONObject().put("ok", true)
+            } catch (_: Exception) {
+                JSONObject().put("ok", false).put("error", "Media application rejected command")
+            }
+        }
+
+        private fun emptySnapshot(): TrackSnapshot {
+            currentController = null
+            lastArtTrackId = ""
+            cachedThumbBytes = null
+            cachedPalette = PaletteExtractor.defaultPalette()
+            return TrackSnapshot(
             trackId = "",
             title = "",
             artist = "",
@@ -126,7 +177,8 @@ class MediaTrackerService : NotificationListenerService() {
             durationSec = 0.0,
             palette = PaletteExtractor.defaultPalette(),
             thumbnailBytes = null
-        )
+            )
+        }
     }
 
     data class TrackSnapshot(

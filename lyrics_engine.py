@@ -169,7 +169,7 @@ class LyricsEngine:
 
         timeout = aiohttp.ClientTimeout(total=8)
         try:
-            async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
+            async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
                 # 1. Exact LRCLIB lookup
                 params = {
                     "track_name": title.strip(),

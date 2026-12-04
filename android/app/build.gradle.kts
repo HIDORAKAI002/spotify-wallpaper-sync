@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val syncSharedStaticAssets by tasks.registering(Copy::class) {
+val syncSharedStaticAssets by tasks.registering(Sync::class) {
     from(rootProject.file("../static"))
     into(layout.projectDirectory.dir("src/main/assets/www"))
 }

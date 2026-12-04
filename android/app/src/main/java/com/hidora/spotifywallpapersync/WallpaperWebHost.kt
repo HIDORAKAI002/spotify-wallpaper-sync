@@ -20,6 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -85,6 +86,14 @@ class WallpaperWebHost(
         get() = prefs.getInt("sync_offset_ms", 0)
         set(v) = prefs.edit().putInt("sync_offset_ms", v).apply()
 
+    private fun activeOffsetMs(): Int {
+        val tid = if (demoMode) "" else currentTrackId
+        if (tid.isNotEmpty() && prefs.contains("offset::$tid")) {
+            return prefs.getInt("offset::$tid", syncOffsetMs)
+        }
+        return syncOffsetMs
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun attachWebView(wv: WebView) {
         webView = wv
@@ -97,7 +106,6 @@ class WallpaperWebHost(
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
             .build()
 
-        val bridgeJs = context.assets.open("android_bridge.js").bufferedReader().readText()
 
         wv.addJavascriptInterface(object {
             @JavascriptInterface
@@ -120,13 +128,17 @@ class WallpaperWebHost(
                 val path = uri.path ?: ""
                 if (path == "/api/thumbnail") {
                     val bytes = latestThumbBytes
+                    val headers = mapOf("Cache-Control" to "no-store")
                     if (bytes != null && bytes.isNotEmpty()) {
-                        return WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bytes))
+                        return WebResourceResponse("image/jpeg", null, 200, "OK", headers, ByteArrayInputStream(bytes))
                     }
-                    return WebResourceResponse("text/plain", "utf-8", 404, "No thumbnail", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    return WebResourceResponse("text/plain", "utf-8", 404, "No thumbnail", headers, ByteArrayInputStream(ByteArray(0)))
                 }
                 if (path == "/index.html" || path == "/") {
-                    return assetLoader.shouldInterceptRequest(uri.buildUpon().path("/assets/www/index.html").build())
+                    // Install the native transport before either shared renderer script runs.
+                    val html = context.assets.open("www/index.html").bufferedReader().use { it.readText() }
+                        .replace("</head>", "<script src=\"/assets/android_bridge.js\"></script></head>")
+                    return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
                 }
                 if (path.startsWith("/static/")) {
                     val mapped = "/assets/www/" + path.removePrefix("/static/")
@@ -135,10 +147,6 @@ class WallpaperWebHost(
                 return assetLoader.shouldInterceptRequest(uri)
             }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                view?.evaluateJavascript(bridgeJs, null)
-            }
         }
 
         val url = "https://appassets.androidplatform.net/index.html" + if (isWallpaperMode) "?wallpaper=1" else ""
@@ -160,10 +168,12 @@ class WallpaperWebHost(
 
                 if (!curDemo && now - lastPollMs >= 120L) {
                     lastPollMs = now
-                    MediaTrackerService.requestRebindIfNeeded(context)
-                    val snap = MediaTrackerService.pollActiveSession(context)
+                    val snap = withContext(Dispatchers.Default) {
+                        MediaTrackerService.requestRebindIfNeeded(context)
+                        MediaTrackerService.pollActiveSession(context)
+                    }
                     latestSnap = snap
-                    latestSnapAtMs = now
+                    latestSnapAtMs = SystemClock.elapsedRealtime()
                     latestThumbBytes = snap.thumbnailBytes
                     latestThumbTrackId = snap.trackId
                     handleTrackTransition(snap)
@@ -259,10 +269,35 @@ class WallpaperWebHost(
             }
             "set_display_mode" -> {
                 val m = data.optString("display_mode", "word")
-                if (m in setOf("word", "line")) {
+                if (m in setOf("word", "line", "chat")) {
                     displayMode = m
                     pushJson(JSONObject().put("type", "tick").put("data", buildTickPayload()))
                 }
+            }
+            "media_control" -> {
+                val command = data.optString("command")
+                val result = MediaTrackerService.control(command)
+                pushJson(JSONObject().put("type", "media_control_result").put("command", command).put("result", result))
+            }
+            "set_visual_options" -> {
+                val options = data.optJSONObject("options") ?: return
+                val choices = mapOf(
+                    "edge" to setOf("off", "album", "rgb"),
+                    "art" to setOf("off", "cover", "zoom"),
+                    "text_animation" to setOf("fade", "pop", "slide"),
+                    "emoji" to setOf("off", "color", "mono"),
+                    "screen_layout" to setOf("span", "split", "lyrics_all", "art_all")
+                )
+                val editor = prefs.edit()
+                for ((key, values) in choices) {
+                    val value = options.optString(key)
+                    if (value in values) editor.putString("visual_$key", value)
+                }
+                for (key in listOf("visualizer", "camera", "gta_transition")) {
+                    if (options.opt(key) is Boolean) editor.putBoolean("visual_$key", options.optBoolean(key))
+                }
+                editor.apply()
+                pushJson(JSONObject().put("type", "tick").put("data", buildTickPayload()))
             }
             "set_star_scale" -> {
                 starScale = data.optDouble("star_scale", 1.0).toFloat().coerceIn(0.5f, 2.5f)
@@ -277,7 +312,12 @@ class WallpaperWebHost(
                 pushJson(JSONObject().put("type", "tick").put("data", buildTickPayload()))
             }
             "set_offset" -> {
-                syncOffsetMs = data.optInt("offset_ms", 0)
+                val off = data.optInt("offset_ms", 0)
+                if (!demoMode && currentTrackId.isNotEmpty()) {
+                    prefs.edit().putInt("offset::$currentTrackId", off).apply()
+                } else {
+                    syncOffsetMs = off
+                }
                 pushJson(JSONObject().put("type", "tick").put("data", buildTickPayload()))
             }
             "get_lyrics" -> {
@@ -341,6 +381,7 @@ class WallpaperWebHost(
                     put("artist", snap.artist)
                     put("album", snap.album)
                     put("source_app", snap.sourceApp)
+                    put("controls", MediaTrackerService.playbackCapabilities())
                     put("is_playing", snap.isPlaying)
                     put("position_sec", estPos)
                     put("duration_sec", snap.durationSec)
@@ -365,10 +406,20 @@ class WallpaperWebHost(
         }
 
         return JSONObject().apply {
+            put("visual_options", JSONObject().apply {
+                put("edge", prefs.getString("visual_edge", "off"))
+                put("art", prefs.getString("visual_art", "off"))
+                put("text_animation", prefs.getString("visual_text_animation", "fade"))
+                put("emoji", prefs.getString("visual_emoji", "off"))
+                put("screen_layout", prefs.getString("visual_screen_layout", "span"))
+                put("visualizer", prefs.getBoolean("visual_visualizer", false))
+                put("camera", prefs.getBoolean("visual_camera", false))
+                put("gta_transition", prefs.getBoolean("visual_gta_transition", false))
+            })
             put("track", trackObj)
             put("lyrics_status", lyrStatus)
             put("lyrics_track_id", tid)
-            put("sync_offset_ms", syncOffsetMs)
+            put("sync_offset_ms", activeOffsetMs())
             put("demo_mode", demoMode)
             put("wallpaper_attached", isWallpaperMode)
             put("theme", theme)

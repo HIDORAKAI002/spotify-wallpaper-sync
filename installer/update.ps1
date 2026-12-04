@@ -16,14 +16,14 @@ Invoke-WebRequest -Uri $ReleaseUrl -OutFile $TempExe -UseBasicParsing
 
 Write-Host "[update] Stopping running instance & cleaning legacy artifacts..." -ForegroundColor Yellow
 Set-Location $env:TEMP
-try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } catch {}
+try { $st = Invoke-RestMethod http://127.0.0.1:8787/api/state -TimeoutSec 2; if ($null -ne $st.track -and $null -ne $st.wallpaper_attached) { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } } catch {}
 $deadline = (Get-Date).AddSeconds(4)
 while ((Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
     Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 250
 }
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*SpotifyWallpaperSync*" } |
+    Where-Object { $_.CommandLine -match 'SpotifyWallpaperSync[\\/]\.(wallpaper|preview|browser)_profile' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $InstallDir ".browser_profile")
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $StartMenuDir "$AppName.lnk")

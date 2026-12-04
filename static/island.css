@@ -1,0 +1,39 @@
+.media-island {
+  position: fixed; z-index: 25; top: 0; left: 50%; transform: translateX(-50%);
+  width: min(360px, calc(100vw - 24px)); height: 12px; overflow: hidden;
+  border: 1px solid transparent; border-radius: 0 0 18px 18px;
+  background: rgba(12, 12, 16, .96); color: #fff;
+  opacity: .35;
+  transition: height .48s cubic-bezier(.22, 1, .36, 1), opacity .3s ease, border-color .3s ease;
+}
+@media (max-width: 560px) {
+  .media-island { width: min(290px, calc(100vw - 96px)); }
+}
+.media-island:hover, .media-island:focus-within, .media-island.is-open {
+  height: 148px; opacity: 1; border-color: rgba(255,255,255,.18);
+}
+.media-island__body { display: flex; gap: 12px; padding: 17px 15px 8px; align-items: center; }
+.media-island__cover { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; }
+.media-island__text { min-width: 0; flex: 1; }
+.media-island__title, .media-island__artist, .media-island__lyric { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-island__title { font: 600 14px/1.4 var(--font-ui, sans-serif); }
+.media-island__artist, .media-island__lyric { color: #b9b9c2; font: 12px/1.4 var(--font-ui, sans-serif); }
+.media-island__controls { display: flex; justify-content: center; gap: 15px; align-items: center; }
+.media-island__controls button { color: #fff; background: none; border: 0; padding: 6px 12px; cursor: pointer; border-radius: 6px; }
+.media-island__controls button:hover, .media-island__controls button:focus-visible { background: rgba(255,255,255,.18); }
+.media-island__controls button:disabled { opacity: .3; cursor: default; }
+.media-island__lyric { text-align: center; padding: 0 12px; }
+.media-island__body, .media-island__controls, .media-island__lyric {
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity .3s ease, transform .42s cubic-bezier(.22, 1, .36, 1);
+}
+.media-island:hover .media-island__body, .media-island:hover .media-island__controls, .media-island:hover .media-island__lyric,
+.media-island:focus-within .media-island__body, .media-island:focus-within .media-island__controls, .media-island:focus-within .media-island__lyric,
+.media-island.is-open .media-island__body, .media-island.is-open .media-island__controls, .media-island.is-open .media-island__lyric {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-island, .media-island__body, .media-island__controls, .media-island__lyric { transition: none; }
+}

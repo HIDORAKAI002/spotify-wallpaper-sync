@@ -11,9 +11,23 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/island.css" />
 </head>
 <body>
   <canvas id="stage"></canvas>
+  <div id="mediaIsland" class="media-island" aria-label="Media controls">
+    <div class="media-island__body">
+      <img data-island-cover class="media-island__cover" alt="" hidden />
+      <div class="media-island__text"><div data-island-title class="media-island__title">No media playing</div><div data-island-artist class="media-island__artist">Play a song to begin</div></div>
+    </div>
+    <div class="media-island__controls">
+      <button type="button" data-island-command="previous" aria-label="Previous track">⏮</button>
+      <button type="button" data-island-command="toggle" aria-label="Play">▶</button>
+      <button type="button" data-island-command="next" aria-label="Next track">⏭</button>
+    </div>
+    <div data-island-lyric class="media-island__lyric"></div>
+  </div>
+  <div id="lyricChat" class="lyric-chat" aria-label="Lyrics conversation" hidden></div>
 
   <!-- Minimal ASCII Clock & Telemetry HUD -->
   <div class="ascii-clock hidden" id="asciiClock">00:00 · MON 1</div>
@@ -31,8 +45,9 @@
 
   <!-- Auto-hiding Floating Control Dock -->
   <div class="control-dock" id="controlDock">
-    <button class="dock-btn active" id="modeWordBtn" title="Pop each word at a random spot with a slim shooting star">✦ Word Mode</button>
-    <button class="dock-btn" id="modeLineBtn" title="Pop whole lyric phrases">💬 Phrase Mode</button>
+    <button class="dock-btn active" id="modeWordBtn" title="Pop each word at a random spot with a slim shooting star">✦ Word</button>
+    <button class="dock-btn" id="modeLineBtn" title="Pop whole lyric phrases">▤ Phrase</button>
+    <button class="dock-btn" id="modeChatBtn" title="Conversation bubble lyrics">💬 Chat</button>
     <div class="dock-sep"></div>
     <div class="offset-group" title="Fine-tune lyric timing if a song is slightly early or late">
       <button class="dock-btn dock-sm" id="offsetMinusBtn">-100ms</button>
@@ -41,11 +56,11 @@
     </div>
     <div class="dock-sep"></div>
     <button class="dock-btn" id="demoBtn">▶ Try Demo</button>
-    <button class="dock-btn dock-primary" id="wallpaperBtn">🖥️ Set as Live Wallpaper</button>
+    <button class="dock-btn dock-primary win-only" id="wallpaperBtn">🖥️ Set as Live Wallpaper</button>
   </div>
 
   <!-- Dotted ASCII Arrow Handle (Right-Middle, <= 9 dots) -->
-  <button class="ascii-arrow-btn" id="asciiArrowBtn" title="Wallpaper Settings" aria-label="Open Wallpaper Settings">
+  <button class="ascii-arrow-btn" id="asciiArrowBtn" title="Wallpaper Settings" aria-label="Open Wallpaper Settings" aria-expanded="false" aria-controls="settingsDrawer">
     <pre class="ascii-arrow" aria-hidden="true">  ·
  ··
 ··
@@ -54,13 +69,21 @@
   </button>
 
   <!-- Slide-out Wallpaper Settings Drawer -->
-  <div class="settings-drawer" id="settingsDrawer">
+  <div class="settings-drawer" id="settingsDrawer" aria-label="Wallpaper settings" aria-hidden="true" inert>
     <div class="sd-header">
       <span>Wallpaper Settings</span>
       <button class="sd-close" id="sdCloseBtn" aria-label="Close">×</button>
     </div>
 
-    <div class="sd-section">
+    <nav class="sd-tabs" aria-label="Settings categories">
+      <button type="button" class="sd-tab active" data-settings-tab="look" aria-pressed="true">Look</button>
+      <button type="button" class="sd-tab" data-settings-tab="display" aria-pressed="false">Display</button>
+      <button type="button" class="sd-tab" data-settings-tab="motion" aria-pressed="false">Motion</button>
+      <button type="button" class="sd-tab" data-settings-tab="lyrics" aria-pressed="false">Lyrics</button>
+      <button type="button" class="sd-tab" data-settings-tab="system" aria-pressed="false">System</button>
+    </nav>
+
+    <div class="sd-section" data-settings-section="look">
       <div class="sd-label">Theme</div>
       <div class="sd-grid">
         <button class="sd-choice active" data-theme="monochrome">Monochrome</button>
@@ -70,7 +93,7 @@
       </div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="motion">
       <div class="sd-label">Visual Effect</div>
       <div class="sd-grid">
         <button class="sd-choice active" data-effect="shooting_star">Shooting Star</button>
@@ -81,7 +104,19 @@
       </div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="display">
+      <div class="sd-label">Visual options</div>
+      <div class="sd-option"><span id="label-screen_layout">Screen layout</span><button type="button" class="sd-cycle" data-visual-option="screen_layout" aria-labelledby="label-screen_layout value-screen_layout"><span id="value-screen_layout"></span><span aria-hidden="true"> ↻</span></button></div>
+      <div class="sd-option"><span id="label-edge">Edge lighting</span><button type="button" class="sd-cycle" data-visual-option="edge" aria-labelledby="label-edge value-edge"><span id="value-edge"></span><span aria-hidden="true"> ↻</span></button></div>
+      <div class="sd-option"><span id="label-art">Album artwork</span><button type="button" class="sd-cycle" data-visual-option="art" aria-labelledby="label-art value-art"><span id="value-art"></span><span aria-hidden="true"> ↻</span></button></div>
+      <div class="sd-option"><span id="label-text_animation">Text animation</span><button type="button" class="sd-cycle" data-visual-option="text_animation" aria-labelledby="label-text_animation value-text_animation"><span id="value-text_animation"></span><span aria-hidden="true"> ↻</span></button></div>
+      <div class="sd-option"><span id="label-emoji">Lyric emoji</span><button type="button" class="sd-cycle" data-visual-option="emoji" aria-labelledby="label-emoji value-emoji"><span id="value-emoji"></span><span aria-hidden="true"> ↻</span></button></div>
+      <label class="sd-toggle"><input type="checkbox" data-visual-option="visualizer" /> Audio visualizer</label>
+      <label class="sd-toggle"><input type="checkbox" data-visual-option="camera" /> Lyric camera &amp; lens</label>
+      <label class="sd-toggle"><input type="checkbox" data-visual-option="gta_transition" /> 3-phase play transition</label>
+    </div>
+
+    <div class="sd-section" data-settings-section="look">
       <div class="sd-label">Text Font</div>
       <div class="sd-grid">
         <button class="sd-choice active" data-font="cormorant">Cormorant</button>
@@ -91,23 +126,25 @@
       </div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="motion">
       <div class="sd-label-row">
         <span class="sd-label">Star &amp; Trail Size</span>
         <span class="sd-val" id="sdStarVal">1.0x</span>
       </div>
       <input class="sd-range" id="sdStarRange" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+      <div class="sd-note">Engine: Built-in 60 FPS Canvas · GSAP slot ready</div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="lyrics">
       <div class="sd-label">Lyric Mode</div>
       <div class="sd-row">
         <button class="sd-choice active" id="sdWordBtn">Word</button>
         <button class="sd-choice" id="sdLineBtn">Phrase</button>
+        <button class="sd-choice" id="sdChatBtn">Chat</button>
       </div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="lyrics">
       <div class="sd-label">Sync Offset</div>
       <div class="sd-row">
         <button class="sd-choice" id="sdOffsetMinus">-100ms</button>
@@ -116,7 +153,7 @@
       </div>
     </div>
 
-    <div class="sd-section">
+    <div class="sd-section" data-settings-section="system">
       <label class="sd-toggle">
         <input type="checkbox" id="sdClock" />
         <span>Desktop clock overlay</span>
@@ -125,24 +162,24 @@
         <input type="checkbox" id="sdHud" />
         <span>ASCII telemetry HUD</span>
       </label>
-      <label class="sd-toggle" style="margin-top: 6px;">
+      <label class="sd-toggle win-only" style="margin-top: 6px;">
         <input type="checkbox" id="sdAutoPause" />
         <span>Pause when another app is fullscreen</span>
       </label>
-      <label class="sd-toggle" style="margin-top: 6px;">
+      <label class="sd-toggle win-only" style="margin-top: 6px;">
         <input type="checkbox" id="sdStartup" />
         <span>Run on Windows startup</span>
       </label>
-      <label class="sd-toggle" style="margin-top: 6px;">
+      <label class="sd-toggle win-only" style="margin-top: 6px;">
         <input type="checkbox" id="sdExclusive" />
         <span>Exclusive mode (stop other wallpapers)</span>
       </label>
     </div>
 
-    <div class="sd-section sd-actions">
+    <div class="sd-section sd-actions" data-settings-section="system">
       <button class="sd-choice" id="sdRefetchBtn" title="Re-fetch lyrics from LRCLIB">↻ Refetch</button>
       <button class="sd-choice" id="sdDemoBtn">▶ Demo</button>
-      <button class="sd-choice sd-primary" id="sdWallpaperBtn">🖥️ Wallpaper</button>
+      <button class="sd-choice sd-primary win-only" id="sdWallpaperBtn">🖥️ Wallpaper</button>
     </div>
   </div>
 
@@ -157,5 +194,6 @@
 
   <div class="toast" id="toast"></div>
   <script src="/static/wallpaper.js"></script>
+  <script src="/static/island.js"></script>
 </body>
 </html>

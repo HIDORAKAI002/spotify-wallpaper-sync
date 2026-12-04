@@ -4,6 +4,19 @@ Everything you need to install, customize, and master **Spotify Wallpaper Sync**
 
 ---
 
+## New visual and display controls
+
+Open Wallpaper Settings to choose **Word**, **Phrase**, or **Chat** lyrics. Chat displays successive lines as alternating conversation bubbles styled to your active theme and typography. Visual options include text entrance (`Fade`, `Pop`, `Slide`), album artwork (`Off`, `Full Screen`, smooth `Moving Zoom`), `GTA Switch` track transitions, album-colored or RGB edge lighting, an audio-reactive visualizer, lyric-following camera movement, and keyword-based emoji.
+
+Screen layout supports **Spanning**, **Art + Lyrics** (artwork on primary display, lyrics on secondary), **Lyrics on All**, and **Art on All**. The floating Media Island at the top center of the primary monitor reveals cover art, track details, current lyric line, and supported playback controls (`⏮`, `▶/❚❚`, `⏭`).
+
+### Media Recognition & Resilient Fallback (Windows 10/11)
+1. **Windows GSMTC (Primary)**: Millisecond-accurate timestamps and cover art via Windows Global System Media Transport Controls.
+2. **Browser Bridge Extension *(Optional for Web Players)***: Load `extensions/chrome-media-bridge/` unpacked in `chrome://extensions` or `edge://extensions` for direct `navigator.mediaSession` timestamps if Windows `NPSMSvc` ever stalls.
+3. **CoreAudio + Window Title + iTunes Fallback *(Automatic)***: Automatically engages when Windows `NPSMSvc` times out, reading playing titles from verified media apps/browsers and fetching 600x600 cover art + palette + track duration cleanly.
+
+Exclusive mode closes competing wallpaper processes when enabled and rechecks every 30 seconds. Multi-monitor positioning, mixed DPI, and desktop interaction use DPI-aware primary monitor coordinates; use the preview window to fine-tune visual options anytime.
+
 ## 1. Installation Options
 
 ### A. 1-Line PowerShell Installer + `spotifysync` CLI *(Recommended)*
@@ -94,10 +107,10 @@ Switch between 5 60-FPS Canvas effects from the **Visual Effect** grid in the se
 - **Quit & Restore Desktop** *(cleanly un-parents the wallpaper, repaints Windows desktop, and exits)*
 
 ### Keyboard Shortcuts & ASCII Command Palette (Preview Window)
-- `/` or `Ctrl+K`: Open the **ASCII Command Palette** (`theme [monochrome|album_full|album_lyrics|album_cover]`, `effect [shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix]`, `font`, `mode [word|line]`, `offset -100`, `clock`, `hud`, `demo`, `refetch`, `wallpaper`, `detach`).
+- `/` or `Ctrl+K`: Open the **ASCII Command Palette** (`theme [monochrome|album_full|album_lyrics|album_cover]`, `effect [shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix]`, `font`, `mode [word|line|chat]`, `gta`, `offset -100`, `clock`, `hud`, `demo`, `refetch`, `wallpaper`, `detach`).
 - `T`: Cycle Theme (`Monochrome` → `Album Colors` → `Black + Album Lyrics` → `Album Cover`).
 - `E`: Cycle Visual Effect (`Shooting Star` → `Constellation` → `Beat Pulse` → `Minimal Drift` → `ASCII Rain`).
-- `M`: Toggle `Word` / `Phrase` mode.
+- `M`: Cycle Display Mode (`Word` → `Phrase` → `Chat`).
 - `C`: Toggle Desktop Clock overlay.
 - `[` / `]`: Nudge per-track sync offset `-50ms` / `+50ms`.
 - `Space`: Toggle Demo Mode.

@@ -18,10 +18,10 @@ Write-Host ""
 # Cleanly uninstall / stop any old version & release profile locks first
 Set-Location $env:TEMP
 Write-Host "[0/4] Removing previous version & restoring desktop..." -ForegroundColor Yellow
-try { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } catch {}
+try { $st = Invoke-RestMethod http://127.0.0.1:8787/api/state -TimeoutSec 2; if ($null -ne $st.track -and $null -ne $st.wallpaper_attached) { Invoke-RestMethod -Method Post http://127.0.0.1:8787/api/shutdown -TimeoutSec 3 | Out-Null; Start-Sleep -Milliseconds 900 } } catch {}
 Get-Process -Name "SpotifyWallpaperSync" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*SpotifyWallpaperSync*" } |
+    Where-Object { $_.CommandLine -match 'SpotifyWallpaperSync[\\/]\.(wallpaper|preview|browser)_profile' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
 # Remove legacy shortcuts & old shared .browser_profile from earlier builds

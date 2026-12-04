@@ -75,6 +75,12 @@ user32.GetAncestor.restype = wt.HWND
 user32.GetParent.argtypes = [wt.HWND]
 user32.GetParent.restype = wt.HWND
 
+try:
+    user32.GetDpiForWindow.argtypes = [wt.HWND]
+    user32.GetDpiForWindow.restype = wt.UINT
+except Exception:
+    pass
+
 user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 user32.GetWindowThreadProcessId.restype = wt.DWORD
 
@@ -118,7 +124,7 @@ kernel32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
 kernel32.Process32NextW.restype = wt.BOOL
 
 WALLPAPER_WINDOW_TITLE = "SWS::WallpaperLayer"
-PREVIEW_WINDOW_TITLE = "Spotify Wallpaper Sync"
+PREVIEW_WINDOW_TITLE = "Spotify Wallpaper Sync — Preview"
 _ALLOWED_BROWSER_EXES = {"msedge.exe", "chrome.exe"}
 
 COMPETING_WALLPAPER_EXES = {
@@ -185,6 +191,10 @@ class MONITORINFO(ctypes.Structure):
 
 user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
 user32.GetMonitorInfoW.restype = wt.BOOL
+
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.POINTER(wt.RECT), MONITORENUMPROC, wt.LPARAM]
+user32.EnumDisplayMonitors.restype = wt.BOOL
 
 user32.EnumWindows.argtypes = [ctypes.c_void_p, wt.LPARAM]
 user32.EnumWindows.restype = wt.BOOL
@@ -297,8 +307,11 @@ def _is_browser_exe_pid(pid: int) -> bool:
     return bool(path and os.path.basename(path).lower() in _ALLOWED_BROWSER_EXES)
 
 
-def _terminate_pid_if_browser(pid: int):
+def _terminate_pid_if_browser(pid: int, allowed_pids: Optional[set[int]] = None):
     if not _is_browser_exe_pid(pid):
+        return
+    # Never terminate a user's personal browser instance unless its PID belongs to our spawned hosts
+    if allowed_pids is not None and pid not in allowed_pids:
         return
     hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
     if hproc:
@@ -408,6 +421,28 @@ def _find_verified_wallpaper_hwnd(exclude_hwnds: Optional[set[int]] = None, requ
     return found[0]
 
 
+def _find_preview_hwnd() -> int:
+    """Find only the app's dedicated Chromium preview window."""
+    found = [0]
+    cls_buf = ctypes.create_unicode_buffer(128)
+    title_buf = ctypes.create_unicode_buffer(512)
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def enum_cb(hwnd, _lparam):
+        user32.GetClassNameW(hwnd, cls_buf, 128)
+        user32.GetWindowTextW(hwnd, title_buf, 512)
+        if cls_buf.value == "Chrome_WidgetWin_1" and title_buf.value.strip() == PREVIEW_WINDOW_TITLE:
+            pid = wt.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if _is_browser_exe_pid(pid.value):
+                found[0] = hwnd
+                return False
+        return True
+
+    user32.EnumWindows(enum_cb, 0)
+    return found[0]
+
+
 def _is_verified_wallpaper_hwnd(hwnd: int) -> bool:
     if not hwnd or not user32.IsWindow(hwnd):
         return False
@@ -419,7 +454,7 @@ def _is_verified_wallpaper_hwnd(hwnd: int) -> bool:
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return (
         cls_buf.value == "Chrome_WidgetWin_1"
-        and WALLPAPER_WINDOW_TITLE in title_buf.value
+        and title_buf.value.strip() == WALLPAPER_WINDOW_TITLE
         and _is_browser_exe_pid(pid.value)
     )
 
@@ -497,17 +532,46 @@ def is_fullscreen_app_active(own_hwnd: int = 0, own_pids: Optional[set[int]] = N
         return False
 
 
+def get_monitor_layout() -> dict:
+    """Return physical monitor rectangles relative to the virtual desktop origin."""
+    x, y = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+    width, height = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
+    if width <= 0 or height <= 0:
+        x, y = 0, 0
+        width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    monitors = []
+
+    @MONITORENUMPROC
+    def collect(handle, _dc, _rect, _data):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(handle, ctypes.byref(info)):
+            rect = info.rcMonitor
+            monitors.append({"x": rect.left - x, "y": rect.top - y,
+                             "width": rect.right - rect.left, "height": rect.bottom - rect.top,
+                             "primary": bool(info.dwFlags & 1)})
+        return True
+
+    user32.EnumDisplayMonitors(None, None, collect, 0)
+    monitors.sort(key=lambda m: (not m["primary"], m["x"], m["y"]))
+    if not monitors:
+        monitors = [{"x": 0, "y": 0, "width": width, "height": height, "primary": True}]
+    return {"x": x, "y": y, "width": width, "height": height, "monitors": monitors}
+
+
 class DesktopMouseBridge:
     """Forwards desktop clicks/hover to the WorkerW-parented wallpaper UI."""
 
     def __init__(self):
         self._was_down = False
         self._last_click_ts = 0.0
+        self._monitor_layout = None
+        self._monitor_layout_at = 0.0
 
     def poll(self, attached_hwnd: int) -> dict:
         if not attached_hwnd or not user32.IsWindow(attached_hwnd):
             self._was_down = False
-            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
         try:
             state = user32.GetAsyncKeyState(VK_LBUTTON)
             is_down = bool(state & 0x8000)
@@ -523,7 +587,7 @@ class DesktopMouseBridge:
 
             pt = wt.POINT()
             if not user32.GetCursorPos(ctypes.byref(pt)):
-                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
             under = user32.WindowFromPoint(pt)
             root = user32.GetAncestor(under, GA_ROOT) if under else 0
@@ -542,24 +606,34 @@ class DesktopMouseBridge:
                 or cls_root.value in desktop_classes
             )
             if not on_desktop:
-                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+                return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
-            hmon = user32.MonitorFromWindow(attached_hwnd, MONITOR_DEFAULTTONEAREST)
-            mi = MONITORINFO()
-            mi.cbSize = ctypes.sizeof(MONITORINFO)
-            if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-                mon = mi.rcMonitor
-                rx = pt.x - mon.left
-                ry = pt.y - mon.top
-                mw = mon.right - mon.left
-                mh = mon.bottom - mon.top
-            else:
-                rx, ry = pt.x, pt.y
-                mw = user32.GetSystemMetrics(0)
-                mh = user32.GetSystemMetrics(1)
+            if self._monitor_layout is None or now - self._monitor_layout_at >= 2.0:
+                self._monitor_layout = get_monitor_layout()
+                self._monitor_layout_at = now
+            layout = self._monitor_layout
+            rx, ry = pt.x - layout["x"], pt.y - layout["y"]
+            mw, mh = layout["width"], layout["height"]
 
             in_mon = (0 <= rx <= mw) and (0 <= ry <= mh)
-            near_arrow = in_mon and (mw - 84 <= rx <= mw) and (abs(ry - mh * 0.5) <= 72)
+            try:
+                dpi = int(user32.GetDpiForWindow(attached_hwnd)) or 96
+            except Exception:
+                dpi = 96
+            dpi_scale = max(1.0, min(3.0, dpi / 96.0))
+            primary = next((m for m in layout["monitors"] if m["primary"]), layout["monitors"][0])
+            pr_right = primary["x"] + primary["width"]
+            pr_mid_y = primary["y"] + primary["height"] * 0.5
+            near_arrow = (
+                in_mon
+                and (pr_right - int(76 * dpi_scale) <= rx <= pr_right)
+                and (abs(ry - pr_mid_y) <= int(76 * dpi_scale))
+            )
+            near_island = (
+                in_mon
+                and (abs(rx - (primary["x"] + primary["width"] * 0.5)) <= int(196 * dpi_scale))
+                and (primary["y"] <= ry <= primary["y"] + int(164 * dpi_scale))
+            )
 
             return {
                 "on_desktop": True,
@@ -567,9 +641,10 @@ class DesktopMouseBridge:
                 "x": rx,
                 "y": ry,
                 "near_arrow": near_arrow,
+                "near_island": near_island,
             }
         except Exception:
-            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False}
+            return {"on_desktop": False, "clicked": False, "x": 0, "y": 0, "near_arrow": False, "near_island": False}
 
 
 def set_run_on_startup(enabled: bool) -> bool:
@@ -645,7 +720,31 @@ class WindowsWallpaperHost:
         self.is_attached: bool = False
         self._proc: Optional[subprocess.Popen] = None
         self._preview_proc: Optional[subprocess.Popen] = None
+        self._preview_generation = 0
+        self.on_preview_closed = None
         self.own_pids: set[int] = {os.getpid()}
+
+    def snapshot_own_pids(self) -> set[int]:
+        with self._lock:
+            return set(self.own_pids)
+
+    def verify_attached_alive(self) -> bool:
+        with self._lock:
+            if not self.is_attached:
+                return False
+            if self.attached_hwnd and user32.IsWindow(self.attached_hwnd):
+                return True
+            self.is_attached = False
+            self.attached_hwnd = 0
+            return False
+
+    def sync_monitor_layout(self):
+        with self._lock:
+            hwnd = self.attached_hwnd
+            if not self.is_attached or not hwnd or not user32.IsWindow(hwnd):
+                return
+            proc = self._proc
+        self._parent_verified_hwnd(hwnd, proc)
 
     def _cleanup_failed_spawn(self, proc: Optional[subprocess.Popen], hwnd: int = 0):
         """Ensures a failed wallpaper spawn NEVER stays open on top of desktop apps."""
@@ -657,7 +756,7 @@ class WindowsWallpaperHost:
                 if user32.IsWindow(hwnd):
                     pid = wt.DWORD(0)
                     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                    _terminate_pid_if_browser(pid.value)
+                    _terminate_pid_if_browser(pid.value, self.snapshot_own_pids())
             except Exception:
                 pass
         if proc is not None and proc.poll() is None:
@@ -668,8 +767,14 @@ class WindowsWallpaperHost:
 
     def close_preview(self):
         with self._lock:
+            self._preview_generation += 1
             p = self._preview_proc
             self._preview_proc = None
+        # Chromium can hand the launch to an existing process and exit the
+        # launcher, so close the verified preview window as well.
+        hwnd = _find_preview_hwnd()
+        if hwnd:
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
         if p is not None and p.poll() is None:
             try:
                 p.terminate()
@@ -686,8 +791,8 @@ class WindowsWallpaperHost:
                 self.detach()
                 existing_hwnds = _list_browser_hwnds()
                 _enable_dpi_awareness()
-                w = user32.GetSystemMetrics(0)
-                h = user32.GetSystemMetrics(1)
+                layout = get_monitor_layout()
+                w, h = layout["width"], layout["height"]
                 profile_dir = str(DATA_DIR / ".wallpaper_profile")
                 args = [
                     exe,
@@ -709,7 +814,8 @@ class WindowsWallpaperHost:
                 self.close_preview()
             return res
 
-        # Preview Window: separate browser profile so it never shares wallpaper ProcessSingleton/bounds
+        # Preview Window: close prior duplicate preview and use isolated .preview_profile
+        self.close_preview()
         profile_dir = str(DATA_DIR / ".preview_profile")
         args = [
             exe,
@@ -723,10 +829,41 @@ class WindowsWallpaperHost:
         ]
         proc = subprocess.Popen(args)
         with self._lock:
+            self._preview_generation += 1
+            generation = self._preview_generation
             self._preview_proc = proc
             if proc and proc.pid:
                 self.own_pids.add(proc.pid)
+        threading.Thread(target=self._watch_preview, args=(generation,), daemon=True).start()
         return {"ok": True, "attached": False}
+
+    def _watch_preview(self, generation: int):
+        # Chromium may hand a new launch to an existing process, so monitor the
+        # preview window rather than only the short-lived launcher process.
+        hwnd = 0
+        wait_deadline = time.monotonic() + 30.0
+        while time.monotonic() < wait_deadline:
+            with self._lock:
+                if generation != self._preview_generation:
+                    return
+            hwnd = _find_preview_hwnd()
+            if hwnd:
+                break
+            time.sleep(0.25)
+        if not hwnd:
+            return
+        while user32.IsWindow(hwnd):
+            with self._lock:
+                if generation != self._preview_generation:
+                    return
+            time.sleep(0.2)
+        with self._lock:
+            if generation != self._preview_generation:
+                return
+            self._preview_proc = None
+            callback = self.on_preview_closed
+        if callback:
+            callback()
 
     def _attach_spawned_window(
         self,
@@ -736,10 +873,11 @@ class WindowsWallpaperHost:
     ) -> dict:
         _enable_dpi_awareness()
         hwnd = 0
-        deadline = time.monotonic() + wait_sec
+        start_ts = time.monotonic()
+        deadline = start_ts + wait_sec
         while time.monotonic() < deadline:
             hwnd = _find_verified_wallpaper_hwnd(exclude_hwnds=exclude_hwnds, require_visible=False)
-            if not hwnd:
+            if not hwnd and (time.monotonic() - start_ts) >= 1.4:
                 hwnd = _find_verified_wallpaper_hwnd(exclude_hwnds=None, require_visible=False)
             if hwnd:
                 break
@@ -774,17 +912,9 @@ class WindowsWallpaperHost:
             self._cleanup_failed_spawn(proc, hwnd)
             return {"ok": False, "error": "Could not locate Windows desktop wallpaper layer."}
 
-        mi = MONITORINFO()
-        mi.cbSize = ctypes.sizeof(MONITORINFO)
-        hmon = user32.MonitorFromWindow(parent_hwnd, MONITOR_DEFAULTTONEAREST)
-        if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-            mon = mi.rcMonitor
-            mon_x, mon_y = mon.left, mon.top
-            w, h = mon.right - mon.left, mon.bottom - mon.top
-        else:
-            mon_x, mon_y = 0, 0
-            w = user32.GetSystemMetrics(0)
-            h = user32.GetSystemMetrics(1)
+        layout = get_monitor_layout()
+        mon_x, mon_y = layout["x"], layout["y"]
+        w, h = layout["width"], layout["height"]
 
         parent_rect = wt.RECT()
         if user32.GetWindowRect(parent_hwnd, ctypes.byref(parent_rect)):
@@ -874,7 +1004,7 @@ class WindowsWallpaperHost:
                 self.own_pids.add(pid.value)
 
         _log("Attached successfully!")
-        return {"ok": True, "attached": True, "width": w, "height": h}
+        return {"ok": True, "attached": True, "width": w, "height": h, "monitors": layout["monitors"]}
 
     def detach(self) -> dict:
         with self._lock:
@@ -899,7 +1029,7 @@ class WindowsWallpaperHost:
                     if user32.IsWindow(hwnd):
                         pid = wt.DWORD(0)
                         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                        _terminate_pid_if_browser(pid.value)
+                        _terminate_pid_if_browser(pid.value, set(self.own_pids))
                 except Exception:
                     pass
 

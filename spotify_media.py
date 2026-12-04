@@ -1,9 +1,20 @@
 import asyncio
+import base64
+from collections import OrderedDict
 import colorsys
 import datetime
+import inspect
 import io
+import math
 import time
 from typing import Optional
+import aiohttp
+
+from media_fallback import (
+    fetch_itunes_track_metadata,
+    probe_fallback_media,
+    send_media_key_fallback,
+)
 
 try:
     from PIL import Image
@@ -25,6 +36,44 @@ except Exception:
     DataReader = None
     HAS_GSMTC = False
 
+
+MANAGER_TIMEOUT_SEC = 1.2
+MANAGER_BACKOFF_MAX = 60.0
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
+async def _await_winrt_op(op, timeout_sec: float):
+    """
+    Poll an IAsyncOperation/IAsyncAction instead of awaiting wrap_async().
+    WinRT's wrap_async retries awaiting op.completed on cancellation, which can
+    hang forever if an underlying COM/RPC service (e.g. NPSMSvc) is stalled.
+    Supports Python awaitables directly for unit test mocks.
+    """
+    if op is None:
+        return None
+    if inspect.isawaitable(op) and not hasattr(op, "status"):
+        return await asyncio.wait_for(op, timeout=timeout_sec)
+    deadline = time.monotonic() + max(0.05, timeout_sec)
+    while True:
+        status = int(op.status)
+        if status == 1:
+            return op.get_results()
+        if status != 0:
+            raise RuntimeError(f"WinRT async operation ended with status={status}")
+        if time.monotonic() >= deadline:
+            try:
+                op.cancel()
+            except Exception:
+                pass
+            raise asyncio.TimeoutError()
+        await asyncio.sleep(0.02)
 
 DEFAULT_PALETTE = {
     "bg": "#06060a",
@@ -110,7 +159,25 @@ class SpotifyMediaTracker:
         self._anchor_wall_ts: float = time.monotonic()
         self.last_error: Optional[str] = None
         self._manager = None
+        self._manager_request = None
+        self._manager_request_started = 0.0
+        self._manager_retry_at = 0.0
+        self._manager_fail_streak = 0
+        self._session = None
+        self._playback_controls: dict[str, bool] = {}
+        self.source_mode: str = "idle"
+        self.sync_accuracy: str = "none"
+        self._bridge_state: Optional[dict] = None
+        self._bridge_updated_at: float = 0.0
+        self._last_fallback_scan_at: float = 0.0
+        self._last_fallback_result: Optional[dict] = None
+        self._fallback_meta_task: Optional[asyncio.Task] = None
+        self._fallback_meta_track_id: str = ""
+        self._fallback_meta_cache: OrderedDict[str, dict] = OrderedDict()
+        self._duration_estimated: bool = False
         self._empty_polls: int = 0
+        self._empty_since: Optional[float] = None
+        self._last_metadata_at: float = 0.0
         self._last_raw_pos: float = -1.0
         self._last_lut_ts: float = 0.0
         self.palette: dict = dict(DEFAULT_PALETTE)
@@ -136,79 +203,386 @@ class SpotifyMediaTracker:
             pos = min(self.duration_sec, pos)
         return pos
 
+    def update_bridge_state(self, data: dict):
+        if not isinstance(data, dict) or not str(data.get("title") or "").strip():
+            return
+        cleaned = dict(data)
+        cleaned["duration_sec"] = max(0.0, _safe_float(data.get("duration_sec"), 0.0))
+        cleaned["position_sec"] = max(0.0, _safe_float(data.get("position_sec"), 0.0))
+        self._bridge_state = cleaned
+        self._bridge_updated_at = time.monotonic()
+
+    async def shutdown(self):
+        self._manager_request = None
+        for task in (self._palette_task, self._fallback_meta_task):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+        self._palette_task = None
+        self._fallback_meta_task = None
+
+    async def _fallback_or_clear(self, manager_err: Optional[str]) -> dict:
+        fb_snap = await self._poll_fallback_sources(manager_err)
+        if fb_snap is not None:
+            self._empty_since = None
+            return fb_snap
+        now = time.monotonic()
+        if self.title:
+            if self._empty_since is None:
+                self._empty_since = now
+            if now - self._empty_since < 2.0:
+                self.last_error = manager_err
+                return self.snapshot()
+        self._clear_active_track()
+        self.last_error = manager_err
+        return self.snapshot()
+
+    def _clear_active_track(self):
+        self._session = None
+        self._playback_controls = {}
+        self.source_mode = "idle"
+        self.sync_accuracy = "none"
+        if self._palette_task and not self._palette_task.done():
+            self._palette_task.cancel()
+        if self._fallback_meta_task and not self._fallback_meta_task.done():
+            self._fallback_meta_task.cancel()
+        self.title = ""
+        self.artist = ""
+        self.album = ""
+        self.source_app = ""
+        self.duration_sec = 0.0
+        self._duration_estimated = False
+        self.is_playing = False
+        self._anchor_pos_sec = 0.0
+        self._last_raw_pos = -1.0
+        self._last_lut_ts = 0.0
+        self._palette_track_id = ""
+        self._fallback_meta_track_id = ""
+        self.thumbnail_bytes = None
+        self.thumbnail_track_id = ""
+        self.palette = dict(DEFAULT_PALETTE)
+
+    async def _poll_fallback_sources(self, manager_err: Optional[str]) -> Optional[dict]:
+        """
+        Attempts Layer 2 (Chrome/Edge Bridge) and Layer 3 (Verified Window Title + CoreAudio)
+        when Windows GSMTC is timed out or reports no active session.
+        """
+        now_mono = time.monotonic()
+        bridge_fresh = self._bridge_state is not None and (now_mono - self._bridge_updated_at) <= 6.5
+
+        if bridge_fresh:
+            b = self._bridge_state
+            new_title = str(b.get("title") or "").strip()
+            new_artist = str(b.get("artist") or "").strip()
+            new_album = str(b.get("album") or "").strip()
+            source_app = str(b.get("source_app") or "Browser Bridge").strip()
+            playing = bool(b.get("is_playing", False))
+            dur = max(0.0, _safe_float(b.get("duration_sec"), 0.0))
+            pos = max(0.0, _safe_float(b.get("position_sec"), 0.0))
+            art_url = str(b.get("artwork_url") or "").strip()
+            mode = "bridge"
+            accuracy = "exact"
+        else:
+            if now_mono - self._last_fallback_scan_at >= 1.0:
+                self._last_fallback_scan_at = now_mono
+                loop = asyncio.get_running_loop()
+                self._last_fallback_result = await loop.run_in_executor(None, probe_fallback_media)
+            fb = self._last_fallback_result
+            if not fb:
+                return None
+            new_title = fb["title"]
+            new_artist = fb["artist"]
+            new_album = ""
+            source_app = fb["source_app"]
+            playing = bool(fb["is_playing"])
+            dur = 0.0
+            pos = 0.0
+            art_url = ""
+            mode = "fallback"
+            accuracy = "estimated"
+
+        track_changed = (new_title != self.title) or (new_artist != self.artist)
+        was_playing = self.is_playing
+        prev_mode = self.source_mode
+        cur_est = self.position_sec
+
+        self._session = None
+        self._playback_controls = {
+            "play": True,
+            "pause": True,
+            "toggle": True,
+            "next": True,
+            "previous": True,
+        }
+        self.source_mode = mode
+        self.sync_accuracy = accuracy
+        self.title = new_title
+        self.artist = new_artist
+        if new_album:
+            self.album = new_album
+        elif track_changed:
+            self.album = ""
+        self.source_app = source_app
+        self.is_playing = playing
+        if dur > 0:
+            self.duration_sec = dur
+            self._duration_estimated = False
+        elif track_changed:
+            self.duration_sec = 0.0
+            self._duration_estimated = False
+
+        if mode == "bridge":
+            diff = pos - cur_est
+            if track_changed or prev_mode != "bridge" or not playing or (playing and not was_playing) or abs(diff) > 0.35:
+                self._anchor_pos_sec = pos
+                self._anchor_wall_ts = now_mono
+        else:
+            if track_changed or prev_mode not in ("fallback", "bridge", "gsmtc"):
+                self._anchor_pos_sec = 0.0
+                self._anchor_wall_ts = now_mono
+            elif prev_mode == "gsmtc":
+                self._anchor_pos_sec = max(0.0, cur_est)
+                self._anchor_wall_ts = now_mono
+            elif not playing or (playing and not was_playing):
+                self._anchor_pos_sec = cur_est
+                self._anchor_wall_ts = now_mono
+
+        if track_changed:
+            if self._palette_task and not self._palette_task.done():
+                self._palette_task.cancel()
+            if self._fallback_meta_task and not self._fallback_meta_task.done():
+                self._fallback_meta_task.cancel()
+            self.palette = dict(DEFAULT_PALETTE)
+            self.thumbnail_bytes = None
+            self.thumbnail_track_id = ""
+            self._palette_track_id = ""
+            self._fallback_meta_track_id = ""
+
+        tid = self.track_id
+        if tid:
+            cached = self._fallback_meta_cache.get(tid)
+            if cached:
+                self._fallback_meta_cache.move_to_end(tid)
+                if cached.get("album") and not self.album:
+                    self.album = cached["album"]
+                if cached.get("duration_sec") and (self.duration_sec <= 0 or self._duration_estimated):
+                    self.duration_sec = float(cached["duration_sec"])
+                    self._duration_estimated = False
+                if cached.get("artwork_bytes") and self.thumbnail_track_id != tid:
+                    self.thumbnail_bytes = cached["artwork_bytes"]
+                    self.thumbnail_track_id = tid
+                    self._palette_track_id = tid
+                    self.palette = cached.get("palette") or dict(DEFAULT_PALETTE)
+            elif self._fallback_meta_track_id != tid and (self._fallback_meta_task is None or self._fallback_meta_task.done()):
+                self._fallback_meta_track_id = tid
+                self._fallback_meta_task = asyncio.create_task(
+                    self._load_fallback_metadata(tid, new_title, new_artist, art_url)
+                )
+
+        self.last_error = manager_err
+        return self.snapshot()
+
+    async def _load_fallback_metadata(self, tid: str, title: str, artist: str, art_url: str = ""):
+        try:
+            raw_art: Optional[bytes] = None
+            album = ""
+            dur = 0.0
+            if art_url:
+                if art_url.startswith("data:image/") and ";base64," in art_url:
+                    try:
+                        b64_part = art_url.split(";base64,", 1)[1]
+                        decoded = base64.b64decode(b64_part, validate=False)
+                        if 0 < len(decoded) <= 8_000_000:
+                            raw_art = decoded
+                    except Exception:
+                        raw_art = None
+                elif art_url.startswith(("https://", "http://")):
+                    try:
+                        timeout = aiohttp.ClientTimeout(total=4.0)
+                        async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
+                            async with session.get(art_url) as resp:
+                                if resp.status == 200:
+                                    chunk = await resp.content.read(8_000_001)
+                                    if 0 < len(chunk) <= 8_000_000:
+                                        raw_art = chunk
+                    except Exception:
+                        raw_art = None
+
+            meta = await fetch_itunes_track_metadata(title, artist)
+            if meta:
+                album = meta.get("album") or ""
+                dur = _safe_float(meta.get("duration_sec"), 0.0)
+                if raw_art is None:
+                    raw_art = meta.get("artwork_bytes")
+
+            pal = dict(DEFAULT_PALETTE)
+            if raw_art:
+                loop = asyncio.get_running_loop()
+                pal = await loop.run_in_executor(None, _extract_palette_from_bytes, raw_art)
+
+            if album or dur > 0 or raw_art:
+                self._fallback_meta_cache[tid] = {
+                    "album": album,
+                    "duration_sec": dur,
+                    "artwork_bytes": raw_art,
+                    "palette": pal,
+                }
+                self._fallback_meta_cache.move_to_end(tid)
+                while len(self._fallback_meta_cache) > 32:
+                    self._fallback_meta_cache.popitem(last=False)
+            if tid == self.track_id:
+                if album and not self.album:
+                    self.album = album
+                if dur > 0 and (self.duration_sec <= 0 or self._duration_estimated):
+                    self.duration_sec = dur
+                    self._duration_estimated = False
+                if raw_art:
+                    self.thumbnail_bytes = raw_art
+                    self.thumbnail_track_id = tid
+                    self.palette = pal
+                    self._palette_track_id = tid
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
     async def poll(self) -> dict:
         if not HAS_GSMTC:
-            self.last_error = "winrt-windows-media-control not installed."
-            return self.snapshot()
+            return await self._fallback_or_clear("winrt-windows-media-control not installed.")
         try:
             if self._manager is None:
-                self._manager = await asyncio.wait_for(MediaManager.request_async(), timeout=1.2)
+                # Poll the native operation instead of awaiting it: the WinRT
+                # projection may never finish cancellation in asyncio.wait_for.
+                now = time.monotonic()
+                if self._manager_request is None:
+                    if now < self._manager_retry_at:
+                        return await self._fallback_or_clear(self.last_error)
+                    self._manager_request = MediaManager.request_async()
+                    self._manager_request_started = now
+                operation = self._manager_request
+                status = int(operation.status)
+                if status == 0:
+                    if now - self._manager_request_started >= MANAGER_TIMEOUT_SEC:
+                        try:
+                            operation.cancel()
+                        except Exception:
+                            pass
+                        self._manager_request = None
+                        self._manager_fail_streak += 1
+                        backoff = min(MANAGER_BACKOFF_MAX, 3.0 * (2 ** min(5, self._manager_fail_streak - 1)))
+                        self._manager_retry_at = now + backoff
+                        return await self._fallback_or_clear("Windows media manager request timed out; using fallback")
+                    if self.source_mode in ("bridge", "fallback") or self._bridge_state is not None:
+                        return await self._fallback_or_clear(self.last_error)
+                    return self.snapshot()
+                self._manager_request = None
+                if status != 1:
+                    self._manager_fail_streak += 1
+                    backoff = min(MANAGER_BACKOFF_MAX, 3.0 * (2 ** min(5, self._manager_fail_streak - 1)))
+                    self._manager_retry_at = now + backoff
+                    return await self._fallback_or_clear("Windows media manager request failed; retrying")
+                self._manager = operation.get_results()
+                if self._manager is None:
+                    self._manager_fail_streak += 1
+                    self._manager_retry_at = now + 5.0
+                    return await self._fallback_or_clear("Windows media manager returned empty handle")
+                self._manager_fail_streak = 0
 
             sessions = list(self._manager.get_sessions() or [])
-            chosen = None
+            try:
+                current = self._manager.get_current_session()
+            except Exception:
+                current = None
 
-            # 1. Prefer an actively PLAYING Spotify session
-            for s in sessions:
-                app_id = (s.source_app_user_model_id or "").lower()
-                pb_s = s.get_playback_info()
-                if "spotify" in app_id and pb_s and pb_s.playback_status == PlaybackStatus.PLAYING:
-                    chosen = s
-                    break
+            cur_app = ""
+            cur_playing = False
+            if current is not None:
+                try:
+                    cur_app = (current.source_app_user_model_id or "").lower()
+                    cur_info = current.get_playback_info()
+                    cur_playing = bool(cur_info and cur_info.playback_status == PlaybackStatus.PLAYING)
+                except Exception:
+                    current = None
 
-            # 2. Otherwise prefer the current session if it's PLAYING, or any PLAYING session
-            if chosen is None:
-                cur = self._manager.get_current_session()
-                if cur is not None:
-                    pb_c = cur.get_playback_info()
-                    if pb_c and pb_c.playback_status == PlaybackStatus.PLAYING:
-                        chosen = cur
-            if chosen is None:
-                for s in sessions:
-                    pb_s = s.get_playback_info()
-                    if pb_s and pb_s.playback_status == PlaybackStatus.PLAYING:
-                        chosen = s
-                        break
+            # A closed or changing session can throw while its neighbours remain valid.
+            candidates = []
+            has_current_in_list = False
+            for session in sessions:
+                try:
+                    app_id = (session.source_app_user_model_id or "").lower()
+                    info = session.get_playback_info()
+                    playing = bool(info and info.playback_status == PlaybackStatus.PLAYING)
+                    is_cur = current is not None and (
+                        session == current or (cur_app and app_id == cur_app and playing == cur_playing)
+                    )
+                    if is_cur:
+                        has_current_in_list = True
+                    candidates.append((session, app_id, playing, is_cur))
+                except Exception:
+                    continue
+            if current is not None and not has_current_in_list:
+                candidates.append((current, cur_app, cur_playing, True))
 
-            # 3. Fallback to paused Spotify or current session
+            chosen = next((session for session, app, playing, _ in candidates if playing and "spotify" in app), None)
             if chosen is None:
-                for s in sessions:
-                    if "spotify" in (s.source_app_user_model_id or "").lower():
-                        chosen = s
-                        break
+                chosen = next((session for session, _, playing, is_cur in candidates if playing and is_cur), None)
             if chosen is None:
-                chosen = self._manager.get_current_session()
+                chosen = next((session for session, _, playing, _ in candidates if playing), None)
+            if chosen is None:
+                chosen = next((session for session, app, _, _ in candidates if "spotify" in app), None)
+            if chosen is None and current is not None:
+                chosen = next((session for session, _, _, is_cur in candidates if is_cur), None)
+            if chosen is None and candidates:
+                chosen = candidates[0][0]
 
             if chosen is None:
-                self._empty_polls += 1
-                if self._empty_polls >= 10:
-                    self._manager = None
-                    self._empty_polls = 0
-                if self._palette_task and not self._palette_task.done():
-                    self._palette_task.cancel()
-                self.title = ""
-                self.artist = ""
-                self.album = ""
-                self.source_app = ""
-                self.duration_sec = 0.0
-                self.is_playing = False
-                self._anchor_pos_sec = 0.0
-                self._last_raw_pos = -1.0
-                self._last_lut_ts = 0.0
-                self._palette_track_id = ""
-                self.thumbnail_bytes = None
-                self.thumbnail_track_id = ""
-                self.palette = dict(DEFAULT_PALETTE)
+                fb_snap = await self._poll_fallback_sources(None)
+                if fb_snap is not None and fb_snap.get("is_playing"):
+                    self._empty_since = None
+                    return fb_snap
+                now = time.monotonic()
+                if self.title:
+                    if self._empty_since is None:
+                        self._empty_since = now
+                    # Session lists can briefly be empty while Windows switches tracks.
+                    if now - self._empty_since < 2.0:
+                        return self.snapshot()
+                self._empty_since = None
+                if fb_snap is not None:
+                    return fb_snap
+                self._clear_active_track()
                 return self.snapshot()
             self._empty_polls = 0
+            self._empty_since = None
 
-            props = await asyncio.wait_for(chosen.try_get_media_properties_async(), timeout=1.0)
+            props = await _await_winrt_op(chosen.try_get_media_properties_async(), 1.0)
             pb = chosen.get_playback_info()
+            self._session = chosen
+            controls = getattr(pb, "controls", None)
+            self._playback_controls = {
+                "play": bool(getattr(controls, "is_play_enabled", False)),
+                "pause": bool(getattr(controls, "is_pause_enabled", False)),
+                "toggle": bool(getattr(controls, "is_play_pause_toggle_enabled", False)),
+                "next": bool(getattr(controls, "is_next_enabled", False)),
+                "previous": bool(getattr(controls, "is_previous_enabled", False)),
+            }
             tl = chosen.get_timeline_properties()
 
             new_title = (props.title or "").strip() if props else ""
             new_artist = (props.artist or "").strip() if props else ""
             new_album = (props.album_title or "").strip() if props else ""
-            self.source_app = chosen.source_app_user_model_id or ""
+            source_app = chosen.source_app_user_model_id or ""
+            now_metadata = time.monotonic()
+            if new_title:
+                self._last_metadata_at = now_metadata
+            elif (self.title and source_app == self.source_app
+                  and now_metadata - self._last_metadata_at < 2.0):
+                # Some media players briefly publish empty metadata during track changes.
+                new_title, new_artist, new_album = self.title, self.artist, self.album
+            self.source_app = source_app
 
             playing = bool(pb and pb.playback_status == PlaybackStatus.PLAYING)
 
@@ -252,7 +626,10 @@ class SpotifyMediaTracker:
             self.artist = new_artist
             self.album = new_album
             self.duration_sec = max(0.0, dur)
+            self._duration_estimated = False
             self.is_playing = playing
+            self.source_mode = "gsmtc"
+            self.sync_accuracy = "exact"
 
             # Snap anchor on track change, pause/resume, or a real GSMTC timeline update with >0.15s drift
             diff = adjusted_pos - cur_est
@@ -283,9 +660,45 @@ class SpotifyMediaTracker:
 
             self.last_error = None
         except Exception as e:
-            self.last_error = str(e)
+            err_msg = str(e) or ("Windows media manager request timed out" if isinstance(e, asyncio.TimeoutError) else type(e).__name__)
             self._manager = None
+            self._manager_request = None
+            self._manager_fail_streak += 1
+            self._manager_retry_at = time.monotonic() + min(MANAGER_BACKOFF_MAX, 3.0 * (2 ** min(5, self._manager_fail_streak - 1)))
+            self._session = None
+            self._playback_controls = {}
+            return await self._fallback_or_clear(err_msg)
         return self.snapshot()
+
+    async def control(self, command: str) -> dict:
+        """Send a transport command via GSMTC session or hardware media-key fallback."""
+        methods = {
+            "play": "try_play_async",
+            "pause": "try_pause_async",
+            "toggle": "try_toggle_play_pause_async",
+            "next": "try_skip_next_async",
+            "previous": "try_skip_previous_async",
+        }
+        method = methods.get(command)
+        if method is None:
+            return {"ok": False, "error": "Unknown playback command"}
+        session = self._session
+        if session is None:
+            if self.source_mode in ("bridge", "fallback") and self.title:
+                if command == "play" and self.is_playing:
+                    return {"ok": True, "error": None}
+                if command == "pause" and not self.is_playing:
+                    return {"ok": True, "error": None}
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(None, send_media_key_fallback, command)
+            return {"ok": False, "error": "No media session available"}
+        if not self._playback_controls.get(command, False):
+            return {"ok": False, "error": "Playback command is not supported by this media session"}
+        try:
+            ok = bool(await _await_winrt_op(getattr(session, method)(), 2.0))
+            return {"ok": ok, "error": None if ok else "Media app declined the command"}
+        except (Exception, asyncio.TimeoutError) as exc:
+            return {"ok": False, "error": f"Media control failed: {exc}"}
 
     async def _update_palette_bg(self, tid: str, props):
         try:
@@ -307,13 +720,13 @@ class SpotifyMediaTracker:
         stream = None
         reader = None
         try:
-            stream = await asyncio.wait_for(props.thumbnail.open_read_async(), timeout=1.0)
+            stream = await _await_winrt_op(props.thumbnail.open_read_async(), 1.0)
             size = int(getattr(stream, "size", 0) or 0)
             if size <= 0 or size > 8_000_000:
                 return None
             reader = DataReader(stream.get_input_stream_at(0))
-            loaded = await asyncio.wait_for(reader.load_async(size), timeout=1.0)
-            if loaded <= 0:
+            loaded = await _await_winrt_op(reader.load_async(size), 1.0)
+            if not loaded or loaded <= 0:
                 return None
             buf = bytearray(loaded)
             reader.read_bytes(buf)
@@ -343,5 +756,8 @@ class SpotifyMediaTracker:
             "duration_sec": round(self.duration_sec, 2),
             "palette": self.palette,
             "has_thumbnail": bool(self.thumbnail_bytes and self.thumbnail_track_id == self.track_id),
+            "controls": dict(self._playback_controls),
+            "source_mode": self.source_mode,
+            "sync_accuracy": self.sync_accuracy,
             "error": self.last_error,
         }

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -15,7 +16,7 @@ object LyricsEngine {
     private val lineTagRe = Regex("""\[(\d+):(\d+(?:\.\d+)?)\]""")
     private val wordTagRe = Regex("""<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)""")
     private val stripWordTagsRe = Regex("""<\d+:\d+(?:\.\d+)?>\s*""")
-    private val cache = HashMap<String, JSONObject>()
+    private val cache = ConcurrentHashMap<String, JSONObject>()
 
     fun buildDemoLyrics(): JSONObject {
         val demoLrc = """
@@ -136,6 +137,26 @@ object LyricsEngine {
         return JSONObject().put("lines", linesArr).put("words", wordsArr)
     }
 
+    private fun buildEstimatedFromPlain(plainLrc: String, durationSec: Double): JSONObject {
+        val rawLines = plainLrc.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (rawLines.isEmpty()) {
+            return JSONObject().put("status", "missing").put("lines", JSONArray()).put("words", JSONArray())
+        }
+        val total = if (durationSec > 15.0) durationSec else 180.0
+        val usable = max(12.0, total - 12.0)
+        val step = usable / rawLines.size
+        val synthetic = StringBuilder()
+        for (idx in rawLines.indices) {
+            val t = 6.0 + idx * step
+            val mins = (t / 60.0).toInt()
+            val secs = t - mins * 60.0
+            synthetic.append(String.format(java.util.Locale.US, "[%02d:%05.2f] %s\n", mins, secs, rawLines[idx]))
+        }
+        return parseLrcToEvents(synthetic.toString(), total).apply {
+            put("status", "estimated")
+        }
+    }
+
     private fun cleanQuery(text: String): String {
         return text
             .replace(Regex("\\(.*?\\)|\\[.*?\\]"), "")
@@ -206,10 +227,12 @@ object LyricsEngine {
             syncedLrc != null -> parseLrcToEvents(syncedLrc!!, if (durationSec > 0) durationSec else 210.0).apply {
                 put("status", "synced")
             }
-            plainLrc != null -> JSONObject().put("status", "unsynced").put("lines", JSONArray()).put("words", JSONArray())
+            plainLrc != null -> buildEstimatedFromPlain(plainLrc!!, durationSec)
             else -> JSONObject().put("status", "missing").put("lines", JSONArray()).put("words", JSONArray())
         }
-        cache[key] = result
-        result
+        if (result.optString("status") != "missing") {
+            cache[key] = result
+        }
+        return@withContext result
     }
 }

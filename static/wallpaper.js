@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 const isWallpaperQuery = new URLSearchParams(location.search).get("wallpaper") === "1";
 document.title = isWallpaperQuery ? "SWS::WallpaperLayer" : "Spotify Wallpaper Sync — Preview";
+if (window.__swsAndroidBridgeInstalled) document.body.classList.add("android-host");
 
 let W = window.innerWidth;
 let H = window.innerHeight;
@@ -32,6 +33,7 @@ let ws = null;
 let displayMode = "word"; // "word" | "line"
 let lyricsData = { status: "idle", lines: [], words: [] };
 let lyricsTrackId = "";
+let chatSignature = "";
 let lastLyricsPullAt = 0;
 let trackState = { title: "", artist: "", is_playing: false, position_sec: 0, duration_sec: 0 };
 let audioState = { bass: 0, mids: 0, highs: 0, energy: 0, tone: 0.5, beat: false, beat_strength: 0 };
@@ -58,20 +60,34 @@ let albumPalette = {
   accent: "#ffffff",
   rgb: [255, 255, 255],
 };
+const visualOptions = { edge: "off", art: "off", text_animation: "fade", visualizer: false, camera: false, gta_transition: false, emoji: "off", screen_layout: "span" };
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let monitorLayout = null;
+let cameraX = 0;
+let cameraY = 0;
+let gtaTransitionUntil = 0;
+let gtaTransitionStart = 0;
+let albumArt = null;
 let albumCoverCanvas = null;
 let albumCoverTrackId = "";
 let albumCoverLoading = "";
+let albumCoverFailedAt = 0;
 let lastFramePerf = performance.now();
 let lastClockKey = "";
 let lastUiSig = "";
+let lastVisualUiSig = "";
+let lastStatusUiSig = "";
 let cachedWashKey = "";
 let cachedWashGrad = null;
+let cachedEdgeKey = "";
+let cachedEdgeGrads = null;
 const domNpEq = $("npEq");
 const domAsciiHud = $("asciiHud");
 const domAsciiClock = $("asciiClock");
 
 function loadAlbumCover(tid) {
   if (!tid || albumCoverTrackId === tid || albumCoverLoading === tid) return;
+  if (albumCoverFailedAt && performance.now() - albumCoverFailedAt < 4000) return;
   albumCoverLoading = tid;
   const img = new Image();
   img.onload = () => {
@@ -90,12 +106,17 @@ function loadAlbumCover(tid) {
     octx.filter = "none";
     octx.fillStyle = "rgba(6, 6, 10, 0.56)";
     octx.fillRect(0, 0, 480, 480);
+    albumArt = img;
     albumCoverCanvas = off;
     albumCoverTrackId = tid;
     albumCoverLoading = "";
+    albumCoverFailedAt = 0;
   };
   img.onerror = () => {
-    if (albumCoverLoading === tid) albumCoverLoading = "";
+    if (albumCoverLoading === tid) {
+      albumCoverLoading = "";
+      albumCoverFailedAt = performance.now();
+    }
   };
   img.src = `/api/thumbnail?t=${encodeURIComponent(tid)}&_=${Date.now()}`;
 }
@@ -123,14 +144,15 @@ function showToast(msg) {
   window._tTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
-function getFontSize() {
+function getFontSize(viewW = W, viewH = H) {
+  const ref = Math.min(viewW, viewH * 1.65);
   return displayMode === "word"
-    ? Math.max(48, Math.min(86, Math.round(W * 0.048)))
-    : Math.max(26, Math.min(44, Math.round(W * 0.025)));
+    ? Math.max(38, Math.min(86, Math.round(ref * 0.048)))
+    : Math.max(22, Math.min(44, Math.round(ref * 0.025)));
 }
 
-function pivotOffsetY() {
-  return Math.round(getFontSize() * 0.68);
+function pivotOffsetY(viewW = W, viewH = H) {
+  return Math.round(getFontSize(viewW, viewH) * 0.68);
 }
 
 function pickCleanPosition(prevX, prevY) {
@@ -163,7 +185,7 @@ function pickCleanPosition(prevX, prevY) {
       best = { x, y };
     }
   }
-  return best;
+  return { x: best.x, y: best.y, nx: best.x / Math.max(1, W), ny: best.y / Math.max(1, H) };
 }
 
 function getCurrentSongTime() {
@@ -176,6 +198,7 @@ function getCurrentSongTime() {
 }
 
 function resetVisualTimeline() {
+  chatSignature = "";
   activeNodes = [];
   shootingStars = [];
   pulseRings = [];
@@ -183,7 +206,7 @@ function resetVisualTimeline() {
   hasLastPivot = false;
   lastArriveAt = -1;
   lastClockPos = 0;
-  lastPivot = { x: W * 0.5, y: H * 0.45 };
+  lastPivot = { x: W * 0.5, y: H * 0.45, nx: 0.5, ny: 0.45 };
 }
 
 function scheduleUpcomingLyrics(songTime) {
@@ -195,10 +218,13 @@ function scheduleUpcomingLyrics(songTime) {
   const items = displayMode === "word" ? (lyricsData.words || []) : (lyricsData.lines || []);
   if (!items.length) return;
 
-  const leadTime = 0.34;
   const pOff = pivotOffsetY();
 
-  for (const item of items) {
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    const previous = items[index - 1];
+    // Start the next journey when the preceding lyric arrives, capped for long gaps.
+    const leadTime = previous ? Math.max(0.34, Math.min(4, item.start - previous.start)) : 0.34;
     const id = displayMode === "word" ? item.id : `line-${item.idx}`;
     if (scheduledIds.has(id)) continue;
 
@@ -209,19 +235,25 @@ function scheduleUpcomingLyrics(songTime) {
       const pivotY = pos.y - pOff;
 
       const arriveAt = Math.max(songTime + 0.08, item.start);
-      let startAt = item.start - 0.28;
+      let startAt = item.start - leadTime;
       if (hasLastPivot && lastArriveAt > 0) {
         startAt = Math.max(startAt, Math.min(arriveAt - 0.10, lastArriveAt + 0.01));
       } else {
         startAt = Math.min(startAt, songTime);
       }
 
+      const prevNx = lastPivot.nx !== undefined ? lastPivot.nx : lastPivot.x / Math.max(1, W);
+      const prevNy = lastPivot.ny !== undefined ? lastPivot.ny : lastPivot.y / Math.max(1, H);
       if (hasLastPivot) {
         shootingStars.push({
           x0: lastPivot.x,
           y0: lastPivot.y,
           x1: pivotX,
           y1: pivotY,
+          nx0: prevNx,
+          ny0: prevNy,
+          nx1: pos.nx,
+          ny1: pos.ny,
           startAt,
           arriveAt,
         });
@@ -229,6 +261,8 @@ function scheduleUpcomingLyrics(songTime) {
       pulseRings.push({
         x: pos.x,
         y: pos.y,
+        nx: pos.nx,
+        ny: pos.ny,
         startAt: arriveAt,
         maxR: (75 + (audioState.beat_strength || 0) * 55) * starScale,
       });
@@ -238,13 +272,16 @@ function scheduleUpcomingLyrics(songTime) {
         text: item.text,
         x: pos.x,
         y: pos.y,
+        nx: pos.nx,
+        ny: pos.ny,
         pivotX,
         pivotY,
         arriveAt,
+        wordEnd: item.end,
         expireAt: Math.max(item.end + 1.35, arriveAt + 1.85),
       });
 
-      lastPivot = { x: pivotX, y: pivotY };
+      lastPivot = { x: pivotX, y: pivotY, nx: pos.nx, ny: pos.ny };
       lastArriveAt = arriveAt;
       hasLastPivot = true;
     }
@@ -333,8 +370,15 @@ function applyThemeUI() {
   const isAlbum = activeTheme !== "monochrome";
   const fg = isAlbum ? (albumPalette.fg || "#f0f0f5") : "#ffffff";
   const accent = isAlbum ? (albumPalette.accent || "#ffffff") : "#ffffff";
+  const chatFontMap = {
+    playfair: '"Playfair Display", Georgia, serif',
+    sans: '"Segoe UI Variable", "Segoe UI", system-ui, sans-serif',
+    mono: '"Cascadia Mono", Consolas, monospace',
+    cormorant: '"Cormorant Garamond", "Playfair Display", Georgia, serif',
+  };
   root.style.setProperty("--theme-fg", fg);
   root.style.setProperty("--theme-accent", accent);
+  root.style.setProperty("--theme-chat-font", chatFontMap[activeFont] || chatFontMap.cormorant);
 
   const np = $("nowPlaying");
   if (np) {
@@ -361,6 +405,158 @@ function applyThemeUI() {
   }
 }
 
+const EMOJI_WORDS = {
+  love: "♥️", heart: "♥️", home: "🏠", house: "🏠", icecream: "🍦", ice: "🍦",
+  star: "⭐", stars: "⭐", moon: "🌙", sun: "☀️", fire: "🔥", rain: "🌧️",
+  flower: "🌸", flowers: "🌸", dream: "💭", music: "🎵", dancing: "💃"
+};
+
+function emojiForText(text) {
+  const words = text.toLowerCase().match(/[a-z]+/g) || [];
+  for (const word of words) if (EMOJI_WORDS[word]) return EMOJI_WORDS[word];
+  return "";
+}
+
+const emojiSpriteCache = new Map();
+function getEmojiSprite(emoji, mono = false) {
+  if (!emoji) return null;
+  const key = `${emoji}:${mono ? "m" : "c"}`;
+  if (emojiSpriteCache.has(key)) return emojiSpriteCache.get(key);
+  const off = document.createElement("canvas");
+  off.width = 72;
+  off.height = 72;
+  const octx = off.getContext("2d");
+  if (mono) octx.filter = "grayscale(1)";
+  octx.font = '44px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  octx.textAlign = "center";
+  octx.textBaseline = "middle";
+  octx.fillText(emoji, 36, 38);
+  octx.filter = "none";
+  emojiSpriteCache.set(key, off);
+  return off;
+}
+
+function drawEdgeLighting(time, rgb) {
+  if (visualOptions.edge === "off") return;
+  const width = Math.max(12, Math.min(W, H) * 0.08);
+  const color = visualOptions.edge === "rgb" ? `hsl(${Math.floor((time * 30) % 360)} 90% 60%)` : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+  const edgeKey = `${W}x${H}:${color}`;
+  if (edgeKey !== cachedEdgeKey || !cachedEdgeGrads) {
+    cachedEdgeKey = edgeKey;
+    cachedEdgeGrads = [
+      [0, 0, width, 0, 0, 0, width, H],
+      [W, 0, W - width, 0, W - width, 0, width, H],
+      [0, 0, 0, width, 0, 0, W, width],
+      [0, H, 0, H - width, 0, H - width, W, width],
+    ].map(([x0, y0, x1, y1, x, y, w, h]) => {
+      const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, "transparent");
+      return { gradient, x, y, w, h };
+    });
+  }
+  ctx.save();
+  ctx.globalAlpha = 0.25 + Math.min(0.35, (audioState.energy || 0) * 0.35);
+  for (const item of cachedEdgeGrads) {
+    ctx.fillStyle = item.gradient;
+    ctx.fillRect(item.x, item.y, item.w, item.h);
+  }
+  ctx.restore();
+}
+
+function monitorViews() {
+  const layout = monitorLayout;
+  if (!isWallpaperQuery || !layout || !layout.width || !layout.height || !Array.isArray(layout.monitors) || layout.monitors.length < 2) return [{ x: 0, y: 0, width: W, height: H, primary: true }];
+  return layout.monitors.map(m => ({ x: m.x * W / layout.width, y: m.y * H / layout.height, width: m.width * W / layout.width, height: m.height * H / layout.height, primary: !!m.primary }));
+}
+
+function primaryView() {
+  const views = monitorViews();
+  return views.find(v => v.primary) || views[0];
+}
+
+let lastHudBoundsKey = "";
+function syncPrimaryHudLayout() {
+  const views = monitorViews();
+  const multi = views.length > 1 && isWallpaperQuery;
+  const pv = primaryView();
+  const key = multi ? `${Math.round(pv.x)},${Math.round(pv.y)},${Math.round(pv.width)},${Math.round(pv.height)}` : "single";
+  if (key === lastHudBoundsKey) return;
+  lastHudBoundsKey = key;
+  const arrowBtn = $("asciiArrowBtn");
+  const drawer = $("settingsDrawer");
+  const np = $("nowPlaying");
+  const hud = $("asciiHud");
+  const clk = $("asciiClock");
+  if (!multi) {
+    [arrowBtn, drawer, np, hud, clk].forEach(el => {
+      if (!el) return;
+      el.style.left = "";
+      el.style.right = "";
+      el.style.top = "";
+      el.style.bottom = "";
+    });
+    return;
+  }
+  const pad = 28;
+  const rightEdge = Math.max(0, W - (pv.x + pv.width));
+  const bottomEdge = Math.max(0, H - (pv.y + pv.height));
+  if (arrowBtn) {
+    arrowBtn.style.right = `${Math.round(rightEdge + 6)}px`;
+    arrowBtn.style.top = `${Math.round(pv.y + pv.height * 0.5)}px`;
+  }
+  if (drawer) {
+    drawer.style.right = `${Math.round(rightEdge + 26)}px`;
+    drawer.style.top = `${Math.round(pv.y + pv.height * 0.5)}px`;
+  }
+  if (np) {
+    np.style.left = `${Math.round(pv.x + pad)}px`;
+    np.style.top = `${Math.round(pv.y + pad)}px`;
+  }
+  if (hud) {
+    hud.style.right = `${Math.round(rightEdge + pad)}px`;
+    hud.style.top = `${Math.round(pv.y + 18)}px`;
+  }
+  if (clk) {
+    clk.style.left = `${Math.round(pv.x + 24)}px`;
+    clk.style.bottom = `${Math.round(bottomEdge + 18)}px`;
+  }
+}
+
+function lyricViews() {
+  const views = monitorViews();
+  if (visualOptions.screen_layout === "split" && views.length > 1) return views.slice(1);
+  if (visualOptions.screen_layout === "lyrics_all") return views;
+  if (visualOptions.screen_layout === "art_all") return [];
+  return [primaryView()];
+}
+
+function updateLyricChat(songTime) {
+  const chat = $("lyricChat");
+  chat.hidden = displayMode !== "chat";
+  if (chat.hidden) return;
+  const lines = lyricsData.lines || [];
+  let current = -1;
+  for (let i = 0; i < lines.length && lines[i].start <= songTime; i++) current = i;
+  const views = lyricViews();
+  const signature = `${lyricsTrackId}:${current}:${visualOptions.screen_layout}:${W}:${H}:${views.length}`;
+  if (signature === chatSignature) return;
+  chatSignature = signature;
+  chat.replaceChildren();
+  for (const view of views) {
+    const column = document.createElement("div");
+    column.className = "lyric-chat__column";
+    column.style.cssText = `left:${view.x + view.width * 0.15}px;top:${view.y + view.height * 0.12}px;width:${view.width * 0.7}px;height:${view.height * 0.7}px`;
+    for (let i = Math.max(0, current - 5); i <= current; i++) {
+      const bubble = document.createElement("div");
+      bubble.className = i % 2 ? "lyric-chat__message lyric-chat__message--reply" : "lyric-chat__message";
+      bubble.textContent = lines[i].text;
+      column.appendChild(bubble);
+    }
+    chat.appendChild(column);
+  }
+}
+
 // --- 60 FPS Render Loop ---
 function render() {
   if (pausedForFullscreen) {
@@ -370,7 +566,8 @@ function render() {
 
   const songTime = getCurrentSongTime();
 
-  if (trackState.is_playing) {
+  updateLyricChat(songTime);
+  if (trackState.is_playing && displayMode !== "chat") {
     scheduleUpcomingLyrics(songTime);
   }
 
@@ -398,28 +595,124 @@ function render() {
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2. Visual Effect Layer (Shooting Star / Constellation / Beat Pulse / Minimal Drift)
+  syncPrimaryHudLayout();
+  if ((visualOptions.art !== "off" || visualOptions.screen_layout === "split" || visualOptions.screen_layout === "art_all") && albumArt && albumCoverTrackId === (trackState.track_id || "")) {
+    const views = monitorViews();
+    const artViews = visualOptions.screen_layout === "split" && views.length > 1 ? views.slice(0, 1) : visualOptions.screen_layout === "art_all" ? views : [primaryView()];
+    for (const view of artViews) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(view.x, view.y, view.width, view.height); ctx.clip();
+      ctx.translate(view.x, view.y);
+      const fit = Math.max(view.width / albumArt.naturalWidth, view.height / albumArt.naturalHeight);
+      const zoom = visualOptions.art === "zoom" && !reducedMotion.matches
+        ? 1.04 + 0.18 * (0.5 - 0.5 * Math.cos(songTime * 0.251))
+        : 1;
+      const panX = visualOptions.art === "zoom" && !reducedMotion.matches ? (0.5 + 0.5 * Math.sin(songTime * 0.14)) : 0.5;
+      const panY = visualOptions.art === "zoom" && !reducedMotion.matches ? (0.5 + 0.5 * Math.cos(songTime * 0.11)) : 0.5;
+      const width = albumArt.naturalWidth * fit * zoom;
+      const height = albumArt.naturalHeight * fit * zoom;
+      const x = (view.width - width) * panX;
+      const y = (view.height - height) * panY;
+      ctx.drawImage(albumArt, x, y, width, height);
+      ctx.fillStyle = "rgba(0,0,0,.54)";
+      ctx.fillRect(0, 0, view.width, view.height);
+      ctx.restore();
+    }
+  }
+  drawEdgeLighting(songTime, theme.rgb);
+
+  const nowPerf = performance.now();
+  const dtScale = Math.min(0.05, Math.max(0.001, (nowPerf - lastFramePerf) / 1000)) * 60;
+  lastFramePerf = nowPerf;
+
   const trailLifeSec = 1.35 * (0.7 + 0.3 * starScale);
+  shootingStars = shootingStars.filter(st => songTime - st.arriveAt <= trailLifeSec);
+  pulseRings = pulseRings.filter(pr => songTime - pr.startAt <= 0.9);
+  activeNodes = activeNodes.filter(node => songTime < node.expireAt);
+
+  if (visualOptions.camera && !reducedMotion.matches && displayMode !== "chat") {
+    const target = [...activeNodes].reverse().find(node => node.arriveAt <= songTime && node.wordEnd > songTime);
+    const targetNx = target ? (0.5 - (target.nx ?? target.x / Math.max(1, W))) * 0.12 : 0;
+    const targetNy = target ? (0.5 - (target.ny ?? target.y / Math.max(1, H))) * 0.12 : 0;
+    const camLerp = 1 - Math.pow(0.965, dtScale);
+    cameraX += (targetNx - cameraX) * camLerp;
+    cameraY += (targetNy - cameraY) * camLerp;
+  } else {
+    cameraX = 0;
+    cameraY = 0;
+  }
+  let gtaScale = 1;
+  let gtaFlashAlpha = 0;
+  if (visualOptions.gta_transition && !reducedMotion.matches && nowPerf < gtaTransitionUntil) {
+    const gp = Math.max(0, Math.min(1, (nowPerf - gtaTransitionStart) / 1800));
+    if (gp < 0.35) {
+      const e = easeOutCubic(gp / 0.35);
+      gtaScale = 1 - 0.22 * e;
+      gtaFlashAlpha = 0.08 * e;
+    } else if (gp < 0.65) {
+      gtaScale = 0.78;
+      gtaFlashAlpha = 0.08;
+    } else {
+      const e = easeOutCubic((gp - 0.65) / 0.35);
+      gtaScale = 0.78 + 0.22 * e;
+      gtaFlashAlpha = 0.08 * (1 - e);
+    }
+  }
+  if (activeEffect === "ascii_matrix") {
+    while (asciiDrops.length < 38) {
+      asciiDrops.push({ x: Math.random() * W, y: Math.random() * H,
+        speed: 0.45 + Math.random() * 1.15,
+        ch: ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)] });
+    }
+    const boost = 1 + (audioState.energy || 0) * 1.8;
+    for (const dr of asciiDrops) {
+      dr.y += dr.speed * boost * dtScale;
+      if (dr.y > H + 20) {
+        dr.y = -16;
+        dr.x = Math.random() * W;
+        dr.ch = ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)];
+      }
+    }
+  }
+
+  for (const view of lyricViews()) {
+  const vw = Math.max(1, view.width);
+  const vh = Math.max(1, view.height);
+  const pOff = pivotOffsetY(vw, vh);
+  const fontSize = getFontSize(vw, vh);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(view.x, view.y, vw, vh); ctx.clip();
+  ctx.translate(view.x, view.y);
+  const useCam = visualOptions.camera && !reducedMotion.matches && displayMode !== "chat";
+  const viewScale = (useCam ? 1.08 : 1) * gtaScale;
+  if (viewScale !== 1 || cameraX !== 0 || cameraY !== 0) {
+    ctx.translate(vw / 2 + cameraX * vw, vh / 2 + cameraY * vh);
+    ctx.scale(viewScale, viewScale);
+    ctx.translate(-vw / 2, -vh / 2);
+  }
+
+  // 2. Visual Effect Layer (Shooting Star / Constellation / Beat Pulse / Minimal Drift)
   for (let i = shootingStars.length - 1; i >= 0; i--) {
     const st = shootingStars[i];
     const dur = Math.max(0.06, st.arriveAt - st.startAt);
     const p = (songTime - st.startAt) / dur;
     const afterSec = songTime - st.arriveAt;
 
-    if (afterSec > trailLifeSec) {
-      shootingStars.splice(i, 1);
-      continue;
-    }
     if (p < 0) continue;
+
+    const sx0 = (st.nx0 !== undefined ? st.nx0 : st.x0 / Math.max(1, W)) * vw;
+    const sy0 = (st.ny0 !== undefined ? st.ny0 : st.y0 / Math.max(1, H)) * vh - pOff;
+    const sx1 = (st.nx1 !== undefined ? st.nx1 : st.x1 / Math.max(1, W)) * vw;
+    const sy1 = (st.ny1 !== undefined ? st.ny1 : st.y1 / Math.max(1, H)) * vh - pOff;
 
     if (activeEffect === "shooting_star") {
       if (p <= 1.0) {
         const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
         const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
-        const hx = st.x0 + (st.x1 - st.x0) * headP;
-        const hy = st.y0 + (st.y1 - st.y0) * headP;
-        const tx = st.x0 + (st.x1 - st.x0) * tailP;
-        const ty = st.y0 + (st.y1 - st.y0) * tailP;
+        const hx = sx0 + (sx1 - sx0) * headP;
+        const hy = sy0 + (sy1 - sy0) * headP;
+        const tx = sx0 + (sx1 - sx0) * tailP;
+        const ty = sy0 + (sy1 - sy0) * tailP;
 
         ctx.save();
         ctx.lineCap = "round";
@@ -448,38 +741,38 @@ function render() {
       } else {
         const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
         const shrink = 0.42 + (1 - decay) * 0.54;
-        const tx = st.x0 + (st.x1 - st.x0) * shrink;
-        const ty = st.y0 + (st.y1 - st.y0) * shrink;
+        const tx = sx0 + (sx1 - sx0) * shrink;
+        const ty = sy0 + (sy1 - sy0) * shrink;
 
         ctx.save();
         ctx.lineCap = "round";
-        const grad = ctx.createLinearGradient(tx, ty, st.x1, st.y1);
+        const grad = ctx.createLinearGradient(tx, ty, sx1, sy1);
         grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${0.52 * decay})`);
-        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${0.96 * decay})`);
+        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52 * decay)`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96 * decay)`);
 
         ctx.strokeStyle = grad;
         ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
         ctx.beginPath();
         ctx.moveTo(tx, ty);
-        ctx.lineTo(st.x1, st.y1);
+        ctx.lineTo(sx1, sy1);
         ctx.stroke();
         ctx.restore();
 
         if (afterSec < 0.22) {
-          drawStarPoint(st.x1, st.y1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+          drawStarPoint(sx1, sy1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
         }
       }
     } else if (activeEffect === "constellation") {
       const prog = Math.min(1, p);
       const decay = p <= 1.0 ? 1 : Math.pow(Math.max(0, 1 - afterSec / (trailLifeSec * 1.35)), 1.4);
-      const hx = st.x0 + (st.x1 - st.x0) * easeOutCubic(prog);
-      const hy = st.y0 + (st.y1 - st.y0) * easeOutCubic(prog);
+      const hx = sx0 + (sx1 - sx0) * easeOutCubic(prog);
+      const hy = sy0 + (sy1 - sy0) * easeOutCubic(prog);
       ctx.save();
       ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.24 * decay})`;
       ctx.lineWidth = 1.0 * starScale;
       ctx.beginPath();
-      ctx.moveTo(st.x0, st.y0);
+      ctx.moveTo(sx0, sy0);
       ctx.lineTo(hx, hy);
       ctx.stroke();
       ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.75 * decay})`;
@@ -490,34 +783,15 @@ function render() {
     }
   }
 
-  const nowPerf = performance.now();
-  const dtScale = Math.min(0.05, Math.max(0.001, (nowPerf - lastFramePerf) / 1000)) * 60;
-  lastFramePerf = nowPerf;
 
   // ASCII Rain (5th visual effect)
   if (activeEffect === "ascii_matrix") {
-    const targetDrops = 38;
-    while (asciiDrops.length < targetDrops) {
-      asciiDrops.push({
-        x: Math.random() * W,
-        y: Math.random() * H,
-        speed: 0.45 + Math.random() * 1.15,
-        ch: ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)],
-      });
-    }
-    const boost = 1 + (audioState.energy || 0) * 1.8;
     ctx.save();
     ctx.font = `500 ${Math.round(13 * Math.max(0.8, starScale))}px "Cascadia Mono", Consolas, monospace`;
     ctx.textAlign = "center";
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.08 + (audioState.highs || 0) * 0.14})`;
     for (const dr of asciiDrops) {
-      dr.y += dr.speed * boost * dtScale;
-      if (dr.y > H + 20) {
-        dr.y = -16;
-        dr.x = Math.random() * W;
-        dr.ch = ASCII_CHARS[Math.floor(Math.random() * ASCII_CHARS.length)];
-      }
-      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.08 + (audioState.highs || 0) * 0.14})`;
-      ctx.fillText(dr.ch, dr.x, dr.y);
+      ctx.fillText(dr.ch, (dr.x / Math.max(1, W)) * vw, (dr.y / Math.max(1, H)) * vh);
     }
     ctx.restore();
   }
@@ -526,29 +800,27 @@ function render() {
   for (let i = pulseRings.length - 1; i >= 0; i--) {
     const pr = pulseRings[i];
     const age = songTime - pr.startAt;
-    if (age > 0.9) {
-      pulseRings.splice(i, 1);
-      continue;
-    }
     if (age >= 0 && activeEffect === "beat_pulse") {
       const t = age / 0.9;
       const r = 14 + pr.maxR * easeOutCubic(t);
       const a = (1 - t) * 0.42;
+      const prx = (pr.nx !== undefined ? pr.nx : pr.x / Math.max(1, W)) * vw;
+      const pry = (pr.ny !== undefined ? pr.ny : pr.y / Math.max(1, H)) * vh;
       ctx.save();
       ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${a})`;
       ctx.lineWidth = 1.4 * starScale;
       ctx.beginPath();
-      ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
+      ctx.arc(prx, pry, r, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  if (activeEffect === "beat_pulse" && trackState.is_playing) {
+  if ((activeEffect === "beat_pulse" || visualOptions.visualizer) && trackState.is_playing) {
     const bars = 28;
-    const span = Math.min(520, W * 0.36);
-    const startX = (W - span) * 0.5;
-    const baseY = H - 36;
+    const span = Math.min(520, vw * 0.36);
+    const startX = (vw - span) * 0.5;
+    const baseY = vh - 36;
     ctx.save();
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.28)`;
     for (let b = 0; b < bars; b++) {
@@ -563,7 +835,6 @@ function render() {
   }
 
   // 3. Smooth Fade-In & Fade-Out Editorial Typography
-  const fontSize = getFontSize();
   const beatBreath = theme.useGlow ? (audioState.beat_strength || 0) * 0.035 : 0;
   for (let i = activeNodes.length - 1; i >= 0; i--) {
     const n = activeNodes[i];
@@ -571,20 +842,23 @@ function render() {
 
     const age = songTime - n.arriveAt;
     const rem = n.expireAt - songTime;
-    if (rem <= 0) {
-      activeNodes.splice(i, 1);
-      continue;
-    }
 
     const fadeIn = easeOutCubic(Math.min(1, age / 0.22));
     const fadeOut = Math.pow(Math.min(1, rem / 0.75), 1.4);
     const alpha = fadeIn * fadeOut;
-    const scale = 0.92 + 0.08 * fadeIn + beatBreath;
+    const isCurrent = displayMode === "word" && songTime < n.wordEnd;
+    const animationScale = visualOptions.text_animation === "pop" && !reducedMotion.matches ? 0.7 + 0.3 * easeOutCubic(Math.min(1, age / 0.3)) : 0.92 + 0.08 * fadeIn;
+    const scale = (animationScale + beatBreath) * (isCurrent ? 1.3 : 1);
     const driftY = activeEffect === "minimal_drift" ? -age * 14 : 0;
-    const offsetY = (1 - fadeIn) * 8 + driftY;
+    const offsetY = (1 - fadeIn) * (visualOptions.text_animation === "slide" && !reducedMotion.matches ? 32 : 8) + driftY;
+    const nx = (n.nx !== undefined ? n.nx : n.x / Math.max(1, W)) * vw;
+    const ny = (n.ny !== undefined ? n.ny : n.y / Math.max(1, H)) * vh;
+    const px = nx;
+    const py = ny - pOff;
+    if (isCurrent) drawStarPoint(px, py, 8 * starScale, alpha, [255, 190, 100]);
 
     ctx.save();
-    ctx.translate(n.x, n.y + offsetY);
+    ctx.translate(nx, ny + offsetY);
     ctx.scale(scale, scale);
     ctx.font = getCanvasFont(fontSize);
     ctx.textAlign = "center";
@@ -595,7 +869,22 @@ function render() {
     }
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
     ctx.fillText(n.text, 0, 0);
+    const emoji = visualOptions.emoji === "off" ? "" : emojiForText(n.text);
+    const sprite = emoji && isCurrent ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
+    if (sprite) {
+      const esize = Math.round(fontSize * 0.72);
+      const ey = -fontSize * 0.95 - (reducedMotion.matches ? 0 : Math.sin(age * 3) * 4);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprite, -esize * 0.5, ey - esize * 0.5, esize, esize);
+    }
     ctx.restore();
+  }
+
+  if (gtaFlashAlpha > 0.002) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${gtaFlashAlpha})`;
+    ctx.fillRect(0, 0, vw, vh);
+  }
+  ctx.restore();
   }
 
   // Mini EQ bars in Now Playing badge + ASCII Clock & Telemetry HUD
@@ -655,20 +944,27 @@ function connectWS() {
       lyricsData = msg.data || { status: "idle", lines: [], words: [] };
       lyricsTrackId = msg.track_id || "";
       resetVisualTimeline();
-    } else if (msg.type === "desktop_mouse") {
+      window.dispatchEvent(new CustomEvent("sws:lyrics", { detail: msg }));
+    } else if (msg.type === "media_control_result") {
+      window.dispatchEvent(new CustomEvent("sws:media_control_result", { detail: msg }));
+    } else if (msg.type === "desktop_mouse" && isWallpaperQuery) {
       const dm = msg.data || {};
-      const scale = window.devicePixelRatio || 1;
-      const cx = dm.x / scale;
-      const cy = dm.y / scale;
+      window.dispatchEvent(new CustomEvent("sws:desktop_mouse", { detail: dm }));
+      const scaleX = monitorLayout?.width ? W / monitorLayout.width : 1 / (window.devicePixelRatio || 1);
+      const scaleY = monitorLayout?.height ? H / monitorLayout.height : 1 / (window.devicePixelRatio || 1);
+      const cx = dm.x * scaleX;
+      const cy = dm.y * scaleY;
       const arrowBtn = $("asciiArrowBtn");
-      const overArrow = cx >= W - 72 && Math.abs(cy - H * 0.5) <= 72;
-      if (arrowBtn) arrowBtn.classList.toggle("hover-active", overArrow);
+      let overArrow = false;
+      if (arrowBtn) {
+        const ar = arrowBtn.getBoundingClientRect();
+        overArrow = ar.width > 0
+          ? (cx >= ar.left - 24 && cx <= ar.right + 16 && cy >= ar.top - 24 && cy <= ar.bottom + 24)
+          : (cx >= W - 72 && Math.abs(cy - H * 0.5) <= 72);
+        arrowBtn.classList.toggle("hover-active", overArrow);
+      }
 
       if (dm.clicked) {
-        if (overArrow) {
-          toggleSettingsDrawer();
-          return;
-        }
         const el = document.elementFromPoint(cx, cy);
         if (el) {
           if (el.id === "sdStarRange") {
@@ -681,7 +977,7 @@ function connectWS() {
             const target = el.closest("#asciiArrowBtn, #settingsDrawer button, #settingsDrawer label, #controlDock button");
             if (target) {
               target.click();
-            } else if ($("settingsDrawer").classList.contains("open") && !el.closest("#settingsDrawer")) {
+            } else if ($("settingsDrawer").classList.contains("open") && !el.closest("#settingsDrawer") && !el.closest("#mediaIsland")) {
               toggleSettingsDrawer(false);
             }
           }
@@ -691,6 +987,8 @@ function connectWS() {
       toggleSettingsDrawer(true);
     } else if (msg.type === "tick") {
       const d = msg.data;
+      window.dispatchEvent(new CustomEvent("sws:tick", { detail: d }));
+      monitorLayout = d.monitor_layout || null;
       audioState = d.audio || audioState;
       const prevOffsetMs = syncOffsetMs;
       const tickOffsetMs = d.sync_offset_ms || 0;
@@ -703,6 +1001,18 @@ function connectWS() {
       demoMode = !!d.demo_mode;
       wallpaperAttached = !!d.wallpaper_attached;
       const syncLocal = performance.now() - lastThemeSetAt > 600;
+      if (d.visual_options && syncLocal) {
+        const visSig = JSON.stringify(d.visual_options);
+        if (visSig !== lastVisualUiSig) {
+          lastVisualUiSig = visSig;
+          Object.assign(visualOptions, d.visual_options);
+          document.querySelectorAll("[data-visual-option]").forEach(control => {
+            const value = visualOptions[control.dataset.visualOption];
+            if (control.type === "checkbox") control.checked = !!value;
+            else if (value !== undefined) updateVisualControl(control, value);
+          });
+        }
+      }
       if (d.theme && d.theme !== activeTheme && syncLocal) {
         activeTheme = d.theme;
       }
@@ -719,8 +1029,10 @@ function connectWS() {
         displayMode = d.display_mode;
         $("modeWordBtn").classList.toggle("active", displayMode === "word");
         $("modeLineBtn").classList.toggle("active", displayMode === "line");
+        if ($("modeChatBtn")) $("modeChatBtn").classList.toggle("active", displayMode === "chat");
         $("sdWordBtn").classList.toggle("active", displayMode === "word");
         $("sdLineBtn").classList.toggle("active", displayMode === "line");
+        $("sdChatBtn").classList.toggle("active", displayMode === "chat");
         resetVisualTimeline();
       }
       if (typeof d.run_on_startup === "boolean" && $("sdStartup") && syncLocal) {
@@ -750,9 +1062,7 @@ function connectWS() {
       if (tr.palette) {
         albumPalette = tr.palette;
       }
-      if (tr.has_thumbnail && tr.track_id) {
-        loadAlbumCover(tr.track_id);
-      }
+
       const uiSig = `${activeTheme}|${activeFont}|${activeEffect}|${starScale}|${albumPalette.bg}|${albumPalette.fg}|${albumPalette.accent}`;
       if (uiSig !== lastUiSig) {
         lastUiSig = uiSig;
@@ -760,14 +1070,22 @@ function connectWS() {
       }
       const trackChanged = tr.track_id !== lastTrackId;
       if (trackChanged) {
+        const hadPrev = !!lastTrackId;
         lastTrackId = tr.track_id || "";
         albumCoverLoading = "";
+        albumCoverFailedAt = 0;
         if (!tr.has_thumbnail) {
           albumCoverCanvas = null;
+          albumArt = null;
           albumCoverTrackId = "";
+        }
+        if (hadPrev && lastTrackId && visualOptions.gta_transition && !reducedMotion.matches) {
+          gtaTransitionStart = performance.now();
+          gtaTransitionUntil = gtaTransitionStart + 1800;
         }
         resetVisualTimeline();
       }
+      if (tr.has_thumbnail && tr.track_id) loadAlbumCover(tr.track_id);
 
       if (
         (d.lyrics_status === "synced" || d.lyrics_status === "estimated") &&
@@ -796,41 +1114,45 @@ function connectWS() {
         anchorPos += diff * 0.25;
       }
 
-      $("npTitle").textContent = tr.title || "Waiting for Spotify...";
-      $("npArtist").textContent = tr.artist || "Play any track on Spotify or click Try Demo";
-      const badge = $("npBadge");
-      if (demoMode) {
-        badge.textContent = "DEMO";
-        badge.className = "np-badge demo";
-      } else if (d.lyrics_status === "synced") {
-        badge.textContent = "SYNCED";
-        badge.className = "np-badge synced";
-      } else if (d.lyrics_status === "estimated") {
-        badge.textContent = "ESTIMATED";
-        badge.className = "np-badge";
-      } else if (d.lyrics_status === "loading") {
-        badge.textContent = "FETCHING";
-        badge.className = "np-badge";
-      } else if (d.lyrics_status === "not_found") {
-        badge.textContent = "NO LYRICS";
-        badge.className = "np-badge";
-      } else if (d.lyrics_status === "error") {
-        badge.textContent = "RETRYING";
-        badge.className = "np-badge";
-      } else {
-        badge.textContent = tr.is_playing ? "PLAYING" : "IDLE";
-        badge.className = "np-badge";
-      }
+      const statusSig = `${tr.title || ""}|${tr.artist || ""}|${demoMode ? 1 : 0}|${d.lyrics_status || ""}|${tr.is_playing ? 1 : 0}|${syncOffsetMs}|${wallpaperAttached ? 1 : 0}`;
+      if (statusSig !== lastStatusUiSig) {
+        lastStatusUiSig = statusSig;
+        $("npTitle").textContent = tr.title || "Waiting for Spotify...";
+        $("npArtist").textContent = tr.artist || "Play any track on Spotify or click Try Demo";
+        const badge = $("npBadge");
+        if (demoMode) {
+          badge.textContent = "DEMO";
+          badge.className = "np-badge demo";
+        } else if (d.lyrics_status === "synced") {
+          badge.textContent = "SYNCED";
+          badge.className = "np-badge synced";
+        } else if (d.lyrics_status === "estimated") {
+          badge.textContent = "ESTIMATED";
+          badge.className = "np-badge";
+        } else if (d.lyrics_status === "loading") {
+          badge.textContent = "FETCHING";
+          badge.className = "np-badge";
+        } else if (d.lyrics_status === "not_found") {
+          badge.textContent = "NO LYRICS";
+          badge.className = "np-badge";
+        } else if (d.lyrics_status === "error") {
+          badge.textContent = "RETRYING";
+          badge.className = "np-badge";
+        } else {
+          badge.textContent = tr.is_playing ? "PLAYING" : "IDLE";
+          badge.className = "np-badge";
+        }
 
-      const offsetLabel = `${syncOffsetMs >= 0 ? "+" : ""}${syncOffsetMs}ms`;
-      $("offsetVal").textContent = offsetLabel;
-      $("sdOffsetVal").textContent = offsetLabel;
-      $("demoBtn").classList.toggle("active", demoMode);
-      $("demoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
-      $("sdDemoBtn").classList.toggle("active", demoMode);
-      $("sdDemoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
-      $("wallpaperBtn").textContent = wallpaperAttached ? "↩ Detach Wallpaper" : "🖥️ Set as Live Wallpaper";
-      $("sdWallpaperBtn").textContent = wallpaperAttached ? "↩ Detach" : "🖥️ Set Wallpaper";
+        const offsetLabel = `${syncOffsetMs >= 0 ? "+" : ""}${syncOffsetMs}ms`;
+        $("offsetVal").textContent = offsetLabel;
+        $("sdOffsetVal").textContent = offsetLabel;
+        $("demoBtn").classList.toggle("active", demoMode);
+        $("demoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
+        $("sdDemoBtn").classList.toggle("active", demoMode);
+        $("sdDemoBtn").textContent = demoMode ? "⏹ Stop Demo" : "▶ Try Demo";
+        $("wallpaperBtn").textContent = wallpaperAttached ? "↩ Detach Wallpaper" : "🖥️ Set as Live Wallpaper";
+        $("sdWallpaperBtn").textContent = wallpaperAttached ? "↩ Detach" : "🖥️ Set Wallpaper";
+      }
     }
   };
   ws.onclose = () => setTimeout(connectWS, 1500);
@@ -841,23 +1163,28 @@ connectWS();
 function sendWS(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 }
+window.swsSendWS = sendWS;
 
 function setDisplayMode(mode) {
   displayMode = mode;
   lastThemeSetAt = performance.now();
   $("modeWordBtn").classList.toggle("active", mode === "word");
   $("modeLineBtn").classList.toggle("active", mode === "line");
+  if ($("modeChatBtn")) $("modeChatBtn").classList.toggle("active", mode === "chat");
   $("sdWordBtn").classList.toggle("active", mode === "word");
   $("sdLineBtn").classList.toggle("active", mode === "line");
+  $("sdChatBtn").classList.toggle("active", mode === "chat");
   resetVisualTimeline();
   sendWS({ action: "set_display_mode", display_mode: mode });
-  showToast(mode === "word" ? "Word-by-Word Mode" : "Phrase Mode");
+  showToast(mode === "word" ? "Word-by-Word Mode" : mode === "chat" ? "Chat Mode" : "Phrase Mode");
 }
 
 $("modeWordBtn").onclick = () => setDisplayMode("word");
 $("modeLineBtn").onclick = () => setDisplayMode("line");
+if ($("modeChatBtn")) $("modeChatBtn").onclick = () => setDisplayMode("chat");
 $("sdWordBtn").onclick = () => setDisplayMode("word");
 $("sdLineBtn").onclick = () => setDisplayMode("line");
+$("sdChatBtn").onclick = () => setDisplayMode("chat");
 
 function nudgeOffset(deltaMs) {
   syncOffsetMs += deltaMs;
@@ -914,6 +1241,9 @@ function toggleSettingsDrawer(force) {
   const open = typeof force === "boolean" ? force : !drawer.classList.contains("open");
   drawer.classList.toggle("open", open);
   btn.classList.toggle("active", open);
+  btn.setAttribute("aria-expanded", String(open));
+  drawer.setAttribute("aria-hidden", String(!open));
+  drawer.inert = !open;
 }
 
 $("asciiArrowBtn").onclick = () => toggleSettingsDrawer();
@@ -948,6 +1278,54 @@ document.querySelectorAll("[data-effect]").forEach((btn) => {
     sendWS({ action: "set_effect", effect_style: activeEffect });
     showToast(`Effect: ${btn.textContent}`);
   };
+});
+
+const visualChoices = {
+  screen_layout: [["span", "Spanning"], ["split", "Art + lyrics"], ["lyrics_all", "Lyrics on all"], ["art_all", "Art on all"]],
+  edge: [["off", "Off"], ["album", "Album color"], ["rgb", "RGB"]],
+  art: [["off", "Off"], ["cover", "Full screen"], ["zoom", "Moving zoom"]],
+  text_animation: [["fade", "Fade"], ["pop", "Pop"], ["slide", "Slide"]],
+  emoji: [["off", "Off"], ["color", "Color"], ["mono", "Monochrome"]]
+};
+
+function updateVisualControl(control, value) {
+  const choices = visualChoices[control.dataset.visualOption] || [];
+  const choice = choices.find(item => item[0] === value);
+  if (choice) control.firstElementChild.textContent = choice[1];
+}
+
+document.querySelectorAll("[data-settings-tab]").forEach(tab => {
+  tab.addEventListener("click", () => {
+    const group = tab.dataset.settingsTab;
+    document.querySelectorAll("[data-settings-tab]").forEach(item => {
+      const active = item === tab;
+      item.classList.toggle("active", active);
+      item.setAttribute("aria-pressed", String(active));
+    });
+    document.querySelectorAll("[data-settings-section]").forEach(section => {
+      section.hidden = section.dataset.settingsSection !== group;
+    });
+    $("settingsDrawer").scrollTop = 0;
+  });
+});
+document.querySelector('[data-settings-tab="look"]').click();
+
+document.querySelectorAll("[data-visual-option]").forEach(control => {
+  const key = control.dataset.visualOption;
+  if (control.type !== "checkbox") updateVisualControl(control, visualOptions[key]);
+  control.addEventListener(control.type === "checkbox" ? "change" : "click", () => {
+    const choices = visualChoices[key];
+    const value = control.type === "checkbox" ? control.checked : choices[(choices.findIndex(item => item[0] === visualOptions[key]) + 1) % choices.length][0];
+    visualOptions[key] = value;
+    if (control.type !== "checkbox") updateVisualControl(control, value);
+    lastVisualUiSig = JSON.stringify(visualOptions);
+    lastThemeSetAt = performance.now();
+    if (key === "gta_transition" && value && !reducedMotion.matches) {
+      gtaTransitionStart = performance.now();
+      gtaTransitionUntil = gtaTransitionStart + 1800;
+    }
+    sendWS({ action: "set_visual_options", options: { [key]: value } });
+  });
 });
 
 if ($("sdRefetchBtn")) {
@@ -999,6 +1377,7 @@ if ($("sdExclusive")) {
 if ($("sdAutoPause")) {
   $("sdAutoPause").onchange = (e) => {
     autoPauseFullscreen = e.target.checked;
+    lastThemeSetAt = performance.now();
     sendWS({ action: "set_auto_pause", enabled: autoPauseFullscreen });
     showToast(autoPauseFullscreen ? "Fullscreen auto-pause ON" : "Fullscreen auto-pause OFF");
   };
@@ -1044,7 +1423,20 @@ function runPaletteCommand(raw) {
     activeFont = next; lastThemeSetAt = performance.now(); applyThemeUI();
     sendWS({ action: "set_font", font_family: next }); showToast(`Font: ${next}`);
   } else if (cmd === "mode") {
-    setDisplayMode(["word", "line"].includes(arg) ? arg : (displayMode === "word" ? "line" : "word"));
+    const modes = ["word", "line", "chat"];
+    setDisplayMode(modes.includes(arg) ? arg : modes[(modes.indexOf(displayMode) + 1) % modes.length]);
+  } else if (cmd === "gta") {
+    visualOptions.gta_transition = !visualOptions.gta_transition;
+    const cb = document.querySelector('[data-visual-option="gta_transition"]');
+    if (cb) cb.checked = visualOptions.gta_transition;
+    lastVisualUiSig = JSON.stringify(visualOptions);
+    lastThemeSetAt = performance.now();
+    if (visualOptions.gta_transition && !reducedMotion.matches) {
+      gtaTransitionStart = performance.now();
+      gtaTransitionUntil = gtaTransitionStart + 1800;
+    }
+    sendWS({ action: "set_visual_options", options: { gta_transition: visualOptions.gta_transition } });
+    showToast(visualOptions.gta_transition ? "GTA Switch ON" : "GTA Switch OFF");
   } else if (cmd === "offset" && arg !== undefined && !isNaN(parseInt(arg, 10))) {
     const nextOff = parseInt(arg, 10);
     nudgeOffset(nextOff - syncOffsetMs);
@@ -1120,7 +1512,8 @@ window.addEventListener("keydown", (e) => {
     sendWS({ action: "set_effect", effect_style: activeEffect });
     showToast(`Effect: ${activeEffect}`);
   } else if (k === "m") {
-    setDisplayMode(displayMode === "word" ? "line" : "word");
+    const modes = ["word", "line", "chat"];
+    setDisplayMode(modes[(modes.indexOf(displayMode) + 1) % modes.length]);
   } else if (k === "c") {
     showClock = !showClock; lastThemeSetAt = performance.now();
     if ($("sdClock")) $("sdClock").checked = showClock;

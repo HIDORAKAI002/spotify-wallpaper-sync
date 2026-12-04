@@ -24,8 +24,9 @@
 
 | Feature | What It Does |
 | :--- | :--- |
-| 🎯 **Zero-API Live Sync** | Reads active track, album cover, and timestamps directly from Windows Media Controls (works with **Spotify**, **YouTube**, and **Chrome/Edge**) |
-| 🌠 **5 Visual Effects (60 FPS)** | Switch between **Shooting Star**, **Constellation**, **Beat Pulse**, **Minimal Drift**, and **ASCII Rain** (`ascii_matrix`) |
+| 🎯 **3-Layer Resilient Sync** | Reads active track, cover art & timestamps via Windows GSMTC with automatic CoreAudio + verified window-title fallback (`media_fallback.py`) and optional Chrome/Edge bridge extension (`Spotify`, `YouTube Music`, `Chrome/Edge`) |
+| 🌠 **5 Effects + Chat & GTA Mode** | Switch between **Shooting Star**, **Constellation**, **Beat Pulse**, **Minimal Drift**, and **ASCII Rain** (`Word` / `Phrase` / **Chat** modes + `GTA Switch` track transitions) |
+| 📱 **Windows 10/11 + Android** | Native Windows 10 & 11 (`Progman`/`WorkerW`) desktop embedding + Kotlin Android Live Wallpaper (`android/`) sharing the same 60 FPS Canvas renderer |
 | 🌬️ **Breath-Aware & Offset Memory** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/), pauses naturally on punctuation, and remembers per-track sync offsets |
 | 🎨 **Album-Art Color Themes** | Extracts dominant & vibrant colors from the playing song's cover art in real time |
 | 🎧 **Zero-Mic Audio Reactivity** | Captures system output via Windows WASAPI loopback for live EQ bars and beat-reactive glow |
@@ -100,7 +101,8 @@ python server.py --wallpaper
 | Module | Responsibility |
 | :--- | :--- |
 | `server.py` | `aiohttp` HTTP + WebSocket server, `AppRunner` lifecycle, settings persistence, 120ms media polling |
-| `spotify_media.py` | WinRT GSMTC session tracker, timeline anchoring, async Pillow median-cut palette extraction |
+| `spotify_media.py` | WinRT GSMTC session tracker with non-blocking timeout/backoff, fallback bridge orchestration, async Pillow palette extraction |
+| `media_fallback.py` | Pure ctypes CoreAudio active-session meter, verified browser/player title parser, iTunes cover art fetcher & media key controls |
 | `lyrics_engine.py` | LRCLIB exact + fuzzy lyric fetcher, local JSON cache, punctuation-aware LRC parser |
 | `audio_analyzer.py` | Windows WASAPI loopback capture + NumPy FFT band energy & beat detection |
 | `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, verified browser host (`SWS::WallpaperLayer`), `DesktopMouseBridge` |
@@ -111,14 +113,7 @@ python server.py --wallpaper
 
 ```bash
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --windowed --icon "assets\logo.ico" --name SpotifyWallpaperSync ^
-  --add-data "static;static" ^
-  --collect-all winrt ^
-  --hidden-import pyaudiowpatch ^
-  --collect-binaries pyaudiowpatch ^
-  --collect-submodules aiohttp ^
-  --collect-submodules pystray ^
-  server.py
+pyinstaller --noconfirm SpotifyWallpaperSync.spec
 ```
 
 </details>

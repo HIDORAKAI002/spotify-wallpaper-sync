@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.webkit.WebView
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -20,6 +19,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var webHost: WallpaperWebHost
     private lateinit var btnDemo: Button
+    private var hadMediaAccess = false
 
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -30,17 +30,21 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = FrameLayout(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.parseColor("#06060a"))
+        }
         webView = WebView(this)
-        root.addView(webView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+        root.addView(webView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
         ))
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(16, 16, 16, 32)
+            setPadding(12, 8, 12, 16)
         }
 
         btnDemo = Button(this).apply {
@@ -48,6 +52,12 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 webHost.setDemoEnabled(!webHost.demoMode)
                 text = if (webHost.demoMode) "Demo: ON" else "Demo: OFF"
+            }
+        }
+        val btnSettings = Button(this).apply {
+            text = "Settings"
+            setOnClickListener {
+                webHost.openSettingsDrawer()
             }
         }
         val btnNotif = Button(this).apply {
@@ -70,20 +80,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         bar.addView(btnDemo)
+        bar.addView(btnSettings)
         bar.addView(btnNotif)
         bar.addView(btnSet)
 
-        root.addView(bar, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
+        root.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
         ))
         setContentView(root)
 
         webHost = WallpaperWebHost(this, isWallpaperMode = false)
         // Enable Demo Mode by default on first launch if Notification Access is not yet granted
-        if (!MediaTrackerService.isNotificationAccessEnabled(this)) {
+        hadMediaAccess = MediaTrackerService.isNotificationAccessEnabled(this)
+        if (!hadMediaAccess && !getPreferences(MODE_PRIVATE).contains("demo_initialized")) {
             webHost.demoMode = true
+            getPreferences(MODE_PRIVATE).edit().putBoolean("demo_initialized", true).apply()
         }
         btnDemo.text = if (webHost.demoMode) "Demo: ON" else "Demo: OFF"
 
@@ -95,12 +107,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (MediaTrackerService.isNotificationAccessEnabled(this)) {
+        val hasMediaAccess = MediaTrackerService.isNotificationAccessEnabled(this)
+        if (hasMediaAccess) {
             MediaTrackerService.requestRebindIfNeeded(this)
-            if (webHost.demoMode) {
-                webHost.setDemoEnabled(false)
-            }
+            if (!hadMediaAccess && webHost.demoMode) webHost.setDemoEnabled(false)
         }
+        hadMediaAccess = hasMediaAccess
         btnDemo.text = if (webHost.demoMode) "Demo: ON" else "Demo: OFF"
         webHost.startLoop()
     }
