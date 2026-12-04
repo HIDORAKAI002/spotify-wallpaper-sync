@@ -541,11 +541,24 @@ function syncPrimaryHudLayout() {
   }
 }
 
+function syncMultiScreenAvailability() {
+  const hasMulti = monitorViews().length >= 2;
+  const row = $("screenLayoutOption");
+  const btn = document.querySelector('[data-visual-option="screen_layout"]');
+  if (row) row.hidden = !hasMulti;
+  if (btn) btn.disabled = !hasMulti;
+  if (!hasMulti && visualOptions.screen_layout !== "span") {
+    visualOptions.screen_layout = "span";
+    if (btn) updateVisualControl(btn, "span");
+  }
+}
+
 function lyricViews() {
   const views = monitorViews();
-  if (visualOptions.screen_layout === "split" && views.length > 1) return views.slice(1);
+  if (views.length < 2) return [primaryView()];
+  if (visualOptions.screen_layout === "split") return views.slice(1);
   if (visualOptions.screen_layout === "lyrics_all") return views;
-  if (visualOptions.screen_layout === "art_all" && views.length > 1) return [];
+  if (visualOptions.screen_layout === "art_all") return [];
   return [primaryView()];
 }
 
@@ -1090,6 +1103,7 @@ function connectWS() {
       serverLyricsStatus = d.lyrics_status || "idle";
       window.dispatchEvent(new CustomEvent("sws:tick", { detail: d }));
       monitorLayout = d.monitor_layout || null;
+      syncMultiScreenAvailability();
       audioState = d.audio || audioState;
       const prevOffsetMs = syncOffsetMs;
       const tickOffsetMs = d.sync_offset_ms || 0;
@@ -1483,6 +1497,7 @@ document.querySelectorAll("[data-visual-option]").forEach(control => {
   const key = control.dataset.visualOption;
   if (control.type !== "checkbox") updateVisualControl(control, visualOptions[key]);
   control.addEventListener(control.type === "checkbox" ? "change" : "click", () => {
+    if (key === "screen_layout" && monitorViews().length < 2) return;
     const choices = visualChoices[key];
     const value = control.type === "checkbox" ? control.checked : choices[(choices.findIndex(item => item[0] === visualOptions[key]) + 1) % choices.length][0];
     visualOptions[key] = value;
@@ -1748,3 +1763,4 @@ if (isWallpaperQuery) {
 } else {
   revealDock();
 }
+syncMultiScreenAvailability();

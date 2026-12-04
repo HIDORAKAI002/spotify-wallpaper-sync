@@ -144,4 +144,14 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(snap['title'], '')
             self.assertEqual(snap['source_mode'], 'idle')
 
+    def test_extract_palette_handles_truncated_jpeg_bytes(self):
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (64, 64), (210, 80, 45)).save(buf, format='JPEG')
+        truncated = buf.getvalue()[:-18]
+        pal = spotify_media._extract_palette_from_bytes(truncated)
+        self.assertNotEqual(pal['rgb'], [255, 255, 255])
+        self.assertNotEqual(pal['accent'], '#ffffff')
+
 if __name__ == '__main__': unittest.main()

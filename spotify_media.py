@@ -18,10 +18,12 @@ from media_fallback import (
 )
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageFile
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
     HAS_PIL = True
 except Exception:
     Image = None
+    ImageFile = None
     HAS_PIL = False
 
 try:
@@ -118,16 +120,16 @@ def _extract_palette_from_bytes(raw_bytes: bytes) -> dict:
         vibrant = max(candidates, key=lambda c: c[3] * (0.4 + 0.6 * (1.0 - abs(c[2] - 0.5))))
         _, vib_h, _, vib_s, vib_rgb = vibrant
 
-        bg_s = min(0.65, max(0.18, dom_s * 0.85)) if dom_s > 0.08 else 0.0
+        bg_s = min(0.65, max(0.18, dom_s * 0.85)) if dom_s > 0.03 else 0.0
         bg_hex = _hsl_to_hex(dom_h, bg_s, 0.09)
 
         fg_s = min(0.35, vib_s * 0.45)
         fg_hex = _hsl_to_hex(vib_h, fg_s, 0.90)
 
-        lyr_s = min(0.95, max(0.45, vib_s * 1.15)) if vib_s > 0.08 else 0.0
+        lyr_s = min(0.95, max(0.45, vib_s * 1.15)) if vib_s > 0.03 else 0.0
         lyr_hex = _hsl_to_hex(vib_h, lyr_s, 0.78)
 
-        acc_s = min(0.95, max(0.50, vib_s * 1.1)) if vib_s > 0.08 else 0.0
+        acc_s = min(0.95, max(0.50, vib_s * 1.1)) if vib_s > 0.03 else 0.0
         acc_hex = _hsl_to_hex(vib_h, acc_s, 0.65)
         ar, ag, ab = colorsys.hls_to_rgb(vib_h, 0.74, lyr_s)
 
@@ -760,12 +762,12 @@ class SpotifyMediaTracker:
         stream = None
         reader = None
         try:
-            stream = await _await_winrt_op(props.thumbnail.open_read_async(), 1.0)
+            stream = await _await_winrt_op(props.thumbnail.open_read_async(), 2.0)
             size = int(getattr(stream, "size", 0) or 0)
             if size <= 0 or size > 8_000_000:
                 return None
             reader = DataReader(stream.get_input_stream_at(0))
-            loaded = await _await_winrt_op(reader.load_async(size), 1.0)
+            loaded = await _await_winrt_op(reader.load_async(size), 2.0)
             if not loaded or loaded <= 0:
                 return None
             buf = bytearray(loaded)

@@ -161,6 +161,9 @@ user32.GetWindowTextW.restype = ctypes.c_int
 user32.IsWindowVisible.argtypes = [wt.HWND]
 user32.IsWindowVisible.restype = wt.BOOL
 
+user32.GetWindow.argtypes = [wt.HWND, wt.UINT]
+user32.GetWindow.restype = wt.HWND
+
 user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 user32.GetSystemMetrics.restype = ctypes.c_int
 
@@ -719,6 +722,7 @@ class WindowsWallpaperHost:
         self._lock = threading.RLock()
         self.attached_hwnd: int = 0
         self.is_attached: bool = False
+        self._insert_after: int = 0
         self._proc: Optional[subprocess.Popen] = None
         self._preview_proc: Optional[subprocess.Popen] = None
         self._preview_generation = 0
@@ -734,9 +738,22 @@ class WindowsWallpaperHost:
             if not self.is_attached:
                 return False
             if self.attached_hwnd and user32.IsWindow(self.attached_hwnd):
+                if self._insert_after and user32.IsWindow(self._insert_after):
+                    try:
+                        # Keep our wallpaper immediately below SHELLDLL_DefView so WorkerW never covers it.
+                        if user32.GetWindow(self._insert_after, 2) != self.attached_hwnd:
+                            user32.SetWindowPos(
+                                self.attached_hwnd,
+                                self._insert_after,
+                                0, 0, 0, 0,
+                                0x0002 | 0x0001 | SWP_NOACTIVATE,
+                            )
+                    except Exception:
+                        pass
                 return True
             self.is_attached = False
             self.attached_hwnd = 0
+            self._insert_after = 0
             return False
 
     def sync_monitor_layout(self):
@@ -999,6 +1016,7 @@ class WindowsWallpaperHost:
 
             self.attached_hwnd = hwnd
             self.is_attached = True
+            self._insert_after = insert_after
             pid = wt.DWORD(0)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             if pid.value:
