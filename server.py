@@ -240,6 +240,7 @@ class WallpaperSyncServer:
         last_fs_check = 0.0
         last_monitor_check = 0.0
         last_heal_check = 0.0
+        last_reattach_attempt = 0.0
         last_mouse_down = False
         media_task = None
         loop = asyncio.get_running_loop()
@@ -254,7 +255,11 @@ class WallpaperSyncServer:
                         if self.host.is_attached:
                             await loop.run_in_executor(None, self.host.sync_monitor_layout)
                 if self.host.is_attached:
-                    self.host.verify_attached_alive()
+                    alive = self.host.verify_attached_alive()
+                    if not alive and (now - last_reattach_attempt >= 4.0):
+                        last_reattach_attempt = now
+                        url = f"http://127.0.0.1:{PORT}?wallpaper=1"
+                        await loop.run_in_executor(None, self.host.launch_window, url, True)
                 if self.exclusive_wallpaper_mode and (now - last_exclusive_check >= 30.0):
                     last_exclusive_check = now
                     await loop.run_in_executor(None, kill_competing_wallpapers)
@@ -376,7 +381,7 @@ async def index_handler(_req):
 
 
 async def ws_handler(req):
-    ws = web.WebSocketResponse()
+    ws = web.WebSocketResponse(heartbeat=20.0)
     await ws.prepare(req)
     app_state.ws_clients.add(ws)
     try:

@@ -111,6 +111,11 @@ function loadAlbumCover(tid) {
     albumCoverTrackId = tid;
     albumCoverLoading = "";
     albumCoverFailedAt = 0;
+    const npCover = $("npCover");
+    if (npCover && trackState.track_id === tid) {
+      npCover.src = img.src;
+      npCover.hidden = false;
+    }
   };
   img.onerror = () => {
     if (albumCoverLoading === tid) {
@@ -420,7 +425,12 @@ const EMOJI_WORDS = {
 
 function emojiForText(text) {
   const words = text.toLowerCase().match(/[a-z]+/g) || [];
-  for (const word of words) if (EMOJI_WORDS[word]) return EMOJI_WORDS[word];
+  for (const word of words) {
+    if (EMOJI_WORDS[word]) return EMOJI_WORDS[word];
+    for (const [stem, ico] of Object.entries(EMOJI_WORDS)) {
+      if (stem.length >= 4 && word.startsWith(stem)) return ico;
+    }
+  }
   return "";
 }
 
@@ -547,7 +557,7 @@ function updateLyricChat(songTime) {
   let current = -1;
   for (let i = 0; i < lines.length && lines[i].start <= songTime; i++) current = i;
   const views = lyricViews();
-  const signature = `${lyricsTrackId}:${current}:${visualOptions.screen_layout}:${W}:${H}:${views.length}`;
+  const signature = `${lyricsTrackId}:${current}:${visualOptions.screen_layout}:${visualOptions.emoji}:${W}:${H}:${views.length}`;
   if (signature === chatSignature) return;
   chatSignature = signature;
   chat.replaceChildren();
@@ -558,7 +568,18 @@ function updateLyricChat(songTime) {
     for (let i = Math.max(0, current - 5); i <= current; i++) {
       const bubble = document.createElement("div");
       bubble.className = i % 2 ? "lyric-chat__message lyric-chat__message--reply" : "lyric-chat__message";
-      bubble.textContent = lines[i].text;
+      const lineText = lines[i].text;
+      const emoji = visualOptions.emoji === "off" ? "" : emojiForText(lineText);
+      if (emoji) {
+        const txt = document.createTextNode(lineText + " ");
+        const em = document.createElement("span");
+        em.textContent = emoji;
+        if (visualOptions.emoji === "mono") em.style.filter = "grayscale(1)";
+        bubble.appendChild(txt);
+        bubble.appendChild(em);
+      } else {
+        bubble.textContent = lineText;
+      }
       column.appendChild(bubble);
     }
     chat.appendChild(column);
@@ -571,7 +592,7 @@ function render() {
     rafId = null;
     return;
   }
-
+  try {
   const songTime = getCurrentSongTime();
 
   updateLyricChat(songTime);
@@ -604,7 +625,7 @@ function render() {
   }
 
   syncPrimaryHudLayout();
-  if ((visualOptions.art !== "off" || visualOptions.screen_layout === "split" || visualOptions.screen_layout === "art_all") && albumArt && albumCoverTrackId === (trackState.track_id || "")) {
+  if ((visualOptions.art !== "off" || visualOptions.screen_layout === "split" || visualOptions.screen_layout === "art_all") && albumArt && albumArt.naturalWidth > 0 && albumArt.naturalHeight > 0 && albumCoverTrackId === (trackState.track_id || "")) {
     const views = monitorViews();
     const artViews = visualOptions.screen_layout === "split" && views.length > 1 ? views.slice(0, 1) : visualOptions.screen_layout === "art_all" ? views : [primaryView()];
     for (const view of artViews) {
@@ -879,7 +900,8 @@ function render() {
     ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
     ctx.fillText(n.text, 0, 0);
     const emoji = visualOptions.emoji === "off" ? "" : emojiForText(n.text);
-    const sprite = emoji && (isCurrent || isActiveLine) ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
+    const showEmoji = emoji && (isCurrent || isActiveLine || (displayMode === "word" && age < 1.15 && alpha > 0.25));
+    const sprite = showEmoji ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
     if (sprite) {
       const esize = Math.round(fontSize * 0.72);
       const ey = -fontSize * 0.95 - (reducedMotion.matches ? 0 : Math.sin(age * 3) * 4);
@@ -958,13 +980,18 @@ function render() {
       }
     }
   }
-
-  rafId = requestAnimationFrame(render);
+  } catch (err) {
+    // Keep 60 FPS loop alive if a transient frame error occurs.
+  } finally {
+    if (!pausedForFullscreen) rafId = requestAnimationFrame(render);
+  }
 }
 rafId = requestAnimationFrame(render);
 
 // --- WebSocket Connection + Auto-Connect & Timing Healer Worker ---
 let lastWsMessageAt = performance.now();
+let wsConnectStartedAt = 0;
+let wsReconnectDelay = 600;
 let wsReconnectTimer = null;
 let serverLyricsStatus = "idle";
 let desktopSliderDragging = false;
@@ -973,9 +1000,13 @@ function connectWS() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   clearTimeout(wsReconnectTimer);
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  wsConnectStartedAt = performance.now();
   ws = new WebSocket(`${proto}//${location.host}/ws`);
   ws.onopen = () => {
     lastWsMessageAt = performance.now();
+    wsReconnectDelay = 600;
+    lastLyricsPullAt = 0;
+    sendWS({ action: "get_lyrics" });
   };
   ws.onerror = () => {
     try { ws.close(); } catch {}
@@ -1138,6 +1169,10 @@ function connectWS() {
           albumCoverCanvas = null;
           albumArt = null;
           albumCoverTrackId = "";
+          if ($("npCover")) {
+            $("npCover").hidden = true;
+            $("npCover").removeAttribute("src");
+          }
         }
         if (hadPrev && lastTrackId && visualOptions.gta_transition && !reducedMotion.matches) {
           gtaTransitionStart = performance.now();
@@ -1218,10 +1253,22 @@ function connectWS() {
   ws.onclose = () => {
     ws = null;
     clearTimeout(wsReconnectTimer);
-    wsReconnectTimer = setTimeout(connectWS, 1000);
+    wsReconnectTimer = setTimeout(connectWS, wsReconnectDelay);
+    wsReconnectDelay = Math.min(3000, Math.round(wsReconnectDelay * 1.5));
   };
 }
 connectWS();
+
+window.addEventListener("online", () => {
+  wsReconnectDelay = 600;
+  connectWS();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (!pausedForFullscreen && rafId === null) rafId = requestAnimationFrame(render);
+    connectWS();
+  }
+});
 
 // Auto-connect, lyric sync & timing self-healer worker
 setInterval(() => {
@@ -1229,14 +1276,28 @@ setInterval(() => {
   if (!window.__swsAndroidBridgeInstalled) {
     if (!ws || ws.readyState === WebSocket.CLOSED) {
       connectWS();
+    } else if (ws.readyState === WebSocket.CONNECTING && (nowPerf - wsConnectStartedAt > 2500)) {
+      try { ws.close(); } catch {}
+      ws = null;
+      connectWS();
     } else if (ws.readyState === WebSocket.OPEN && (nowPerf - lastWsMessageAt > 4500)) {
       try { ws.close(); } catch {}
       ws = null;
       connectWS();
     }
+    if ((!ws || ws.readyState !== WebSocket.OPEN) && (nowPerf - lastWsMessageAt > 3000)) {
+      fetch("/api/state").then(r => r.ok ? r.json() : null).then(d => {
+        if (d) {
+          trackState = d.track || trackState;
+          serverLyricsStatus = d.lyrics_status || serverLyricsStatus;
+        }
+      }).catch(() => {});
+    }
   }
   if (trackState.has_thumbnail && trackState.track_id && albumCoverTrackId !== trackState.track_id) {
     loadAlbumCover(trackState.track_id);
+  } else if ($("npCover") && (!trackState.has_thumbnail || albumCoverTrackId !== trackState.track_id)) {
+    $("npCover").hidden = true;
   }
   if (!demoMode && trackState.track_id && (serverLyricsStatus === "synced" || serverLyricsStatus === "estimated") && lyricsTrackId !== trackState.track_id && nowPerf - lastLyricsPullAt > 1200) {
     lastLyricsPullAt = nowPerf;
