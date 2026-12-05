@@ -16,9 +16,22 @@ SUPPORTED_MEDIA_EXES = {
     "opera.exe": "Opera",
     "firefox.exe": "Firefox",
     "vivaldi.exe": "Vivaldi",
-    "tidal.exe": "TIDAL",
-    "applemusic.exe": "Apple Music",
 }
+
+_BROWSER_EXES = {
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "opera.exe",
+    "firefox.exe",
+    "vivaldi.exe",
+}
+
+_NON_SPOTIFY_TITLE_RE = re.compile(
+    r"\b(aniwave|hianime|9anime|gogoanime|zoro\.to|aniwatch|crunchyroll|funimation|hidive|bilibili|netflix|disney\+|prime\s*video|twitch|youtube(?:\s+music)?|apple\s*music|tidal|soundcloud|dailymotion|vimeo)\b"
+    r"|\b(?:episode|ep)\s*\d+\b|\bs\d{1,2}\s*e\d{1,2}\b|\.(?:mp4|mkv|webm|avi|mov)\b",
+    re.I,
+)
 
 _BROWSER_SUFFIX_RE = re.compile(
     r"\s+[-—]\s+(Google Chrome|Microsoft\s*Edge|Mozilla Firefox|Brave|Opera|Vivaldi)(?:\s*\(.*\))?$",
@@ -155,37 +168,21 @@ def parse_media_window_title(exe_name: str, window_title: str) -> Optional[dict]
             return None
         return {"title": title, "artist": artist, "source_app": source_app}
 
-    # Spotify Web Player format: "Track Title • Artist A, Artist B" (bullet U+2022 or middle dot U+00B7)
+    if _NON_SPOTIFY_TITLE_RE.search(cleaned):
+        return None
+
+    # Spotify Web Player format ONLY: "Track Title • Artist A, Artist B" (bullet U+2022 or middle dot U+00B7)
     for sep in (" \u2022 ", " \u00b7 "):
         if sep in cleaned:
             title, artist = cleaned.split(sep, 1)
             title, artist = title.strip(), artist.strip()
-            if title and artist and title.lower() not in _IGNORED_TITLES:
-                return {"title": title, "artist": artist, "source_app": f"{source_app} (Fallback)"}
-
-    # YouTube Music / YouTube Music Desktop / YouTube format
-    ytm_match = re.match(r"^(.*?)\s+[-—]\s+YouTube(?:\s+Music)?$", cleaned, re.I)
-    if ytm_match:
-        body = ytm_match.group(1).strip()
-        if not body or body.lower() in _IGNORED_TITLES:
-            return None
-        if " - " in body:
-            artist, title = body.split(" - ", 1)
-            return {
-                "title": title.strip() or body,
-                "artist": artist.strip() or "YouTube",
-                "source_app": f"{source_app} (Fallback)",
-            }
-        return {"title": body, "artist": "YouTube", "source_app": f"{source_app} (Fallback)"}
-
-    # Apple Music Web / TIDAL Web in browser ("Track — Artist" or "Artist - Track - Apple Music")
-    am_match = re.match(r"^(.*?)\s+[-—]\s+(Apple Music|TIDAL)$", cleaned, re.I)
-    if am_match:
-        body = am_match.group(1).strip()
-        for sep in (" - ", " — "):
-            if sep in body:
-                left, right = body.split(sep, 1)
-                return {"title": left.strip(), "artist": right.strip(), "source_app": f"{source_app} (Fallback)"}
+            if (
+                title
+                and artist
+                and title.lower() not in _IGNORED_TITLES
+                and not _NON_SPOTIFY_TITLE_RE.search(f"{title} {artist}")
+            ):
+                return {"title": title, "artist": artist, "source_app": f"{source_app} (Spotify Web)"}
 
     return None
 
@@ -271,6 +268,60 @@ def read_coreaudio_active_exes() -> dict[str, tuple[bool, float]]:
     return out
 
 
+def list_browser_window_titles() -> list[tuple[str, str]]:
+    """Returns [(exe_name_lower, window_title)] for visible browser windows."""
+    if os.name != "nt":
+        return []
+    titles: list[tuple[str, str]] = []
+    pid_exe_cache: dict[int, str] = {}
+    title_buf = ctypes.create_unicode_buffer(512)
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def enum_cb(hwnd, _lparam):
+        if not _user32.IsWindowVisible(hwnd):
+            return True
+        _user32.GetWindowTextW(hwnd, title_buf, 512)
+        if not title_buf.value:
+            return True
+        low = title_buf.value.lower()
+        if "sws::wallpaperlayer" in low or "spotify wallpaper sync" in low:
+            return True
+        pid = wt.DWORD(0)
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value not in pid_exe_cache:
+            pid_exe_cache[pid.value] = _exe_basename(pid.value)
+        exe = pid_exe_cache[pid.value]
+        if exe in _BROWSER_EXES:
+            titles.append((exe, title_buf.value.strip()))
+        return True
+
+    try:
+        _user32.EnumWindows(enum_cb, 0)
+    except Exception:
+        pass
+    return titles
+
+
+def is_spotify_audio_active(expected_exe: Optional[str] = None) -> bool:
+    """
+    Verifies via Windows CoreAudio per-session meters that the target Spotify process
+    is actually outputting audio, preventing anime/browser videos from driving visuals.
+    """
+    if os.name != "nt":
+        return True
+    audio_map = read_coreaudio_active_exes()
+    if not audio_map:
+        return True
+    target = (expected_exe or "").strip().lower()
+    if not target or "spotify" in target:
+        for exe_name, (ses_active, peak) in audio_map.items():
+            if "spotify" in exe_name and (ses_active or peak > 0.0001):
+                return True
+        return False
+    ses_active, peak = audio_map.get(target, (False, 0.0))
+    return bool(ses_active or peak > 0.0001)
+
+
 def probe_fallback_media() -> Optional[dict]:
     """
     Synchronous Win32 + CoreAudio fallback scan used only when GSMTC times out or finds no session.
@@ -307,6 +358,7 @@ def probe_fallback_media() -> Optional[dict]:
                 "title": parsed["title"],
                 "artist": parsed["artist"],
                 "source_app": parsed["source_app"],
+                "exe_name": exe,
                 "is_playing": is_playing,
             },
         ))

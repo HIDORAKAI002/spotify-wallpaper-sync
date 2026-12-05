@@ -205,4 +205,57 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
             await self.tracker._update_palette_bg(self.tracker.track_id, props)
             self.assertEqual(self.tracker.thumbnail_bytes, hd_bytes)
 
+    async def test_spotify_only_filter_blocks_anime_ide_and_youtube(self):
+        class DetailedSession:
+            def __init__(self, app, title, artist='', album='', playing=True):
+                self.source_app_user_model_id = app
+                self.title = title
+                self.artist = artist
+                self.album = album
+                self.playing = playing
+            def get_playback_info(self):
+                return SimpleNamespace(playback_status=1 if self.playing else 0, controls=None)
+            async def try_get_media_properties_async(self):
+                return SimpleNamespace(title=self.title, artist=self.artist, album_title=self.album, thumbnail=None)
+            def get_timeline_properties(self):
+                return SimpleNamespace(end_time=datetime.timedelta(seconds=180), position=datetime.timedelta(seconds=12), last_updated_time=None)
+
+        anime = DetailedSession('Chrome', "Aniwave - A Returner's Magic Should Be Special Season 2", artist='', album='', playing=True)
+        ide = DetailedSession('Google.AntigravityIDE', 'project-showreel-30s.mp4', artist='', album='', playing=True)
+        yt = DetailedSession('Chrome', 'Cool AMV', artist='AnimeChannel', album='', playing=True)
+        spotify_web = DetailedSession('Chrome', 'her', artist='JVKE', album='her', playing=True)
+        spotify_app = DetailedSession('Spotify.exe', 'Blinding Lights', artist='The Weeknd', album='After Hours', playing=True)
+
+        with patch.object(spotify_media, 'list_browser_window_titles', return_value=[]):
+            # Only anime + IDE + non-album YouTube running -> all rejected
+            self.tracker._manager = Manager([anime, ide, yt], ide)
+            with patch.object(self.tracker, '_poll_fallback_sources', AsyncMock(return_value=None)):
+                snap = await self.tracker.poll()
+            self.assertEqual(snap['title'], '')
+
+            # Spotify Web (Chrome with artist + album) alongside anime & IDE -> picks Spotify Web
+            self.tracker._manager = Manager([anime, ide, spotify_web], ide)
+            with patch.object(self.tracker, '_update_palette_bg', new_callable=AsyncMock):
+                snap = await self.tracker.poll()
+            self.assertEqual(snap['title'], 'her')
+            self.assertEqual(snap['artist'], 'JVKE')
+
+            # Spotify Desktop + anime -> Spotify Desktop wins cleanly
+            self.tracker._manager = Manager([anime, spotify_app], anime)
+            with patch.object(self.tracker, '_update_palette_bg', new_callable=AsyncMock):
+                snap = await self.tracker.poll()
+            self.assertEqual(snap['title'], 'Blinding Lights')
+
+    def test_audio_analyzer_gate_mutes_non_spotify_audio(self):
+        import audio_analyzer
+        az = audio_analyzer.AudioToneAnalyzer()
+        az.bass, az.mids, az.highs, az.energy, az.beat, az.beat_strength = 0.8, 0.6, 0.4, 0.7, True, 0.9
+        az.set_audio_gate(False)
+        for _ in range(20):
+            az.decay_muted_step()
+        snap = az.snapshot()
+        self.assertFalse(snap['beat'])
+        self.assertEqual(snap['bass'], 0.0)
+        self.assertEqual(snap['energy'], 0.0)
+
 if __name__ == '__main__': unittest.main()

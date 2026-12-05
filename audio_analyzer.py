@@ -31,10 +31,24 @@ class AudioToneAnalyzer:
         self.tone: float = 0.5   # 0.0 = deep warm bassy | 1.0 = bright crisp highs
         self.beat: bool = False
         self.beat_strength: float = 0.0
+        self._gate_open: bool = True
 
         self._history = np.zeros(26, dtype=np.float32)
         self._hidx = 0
         self._last_beat_ts = 0.0
+
+    def set_audio_gate(self, open_: bool) -> None:
+        self._gate_open = bool(open_)
+        if not self._gate_open:
+            self.beat = False
+
+    def decay_muted_step(self) -> None:
+        self.bass = 0.0 if self.bass < 0.005 else self.bass * 0.65
+        self.mids = 0.0 if self.mids < 0.005 else self.mids * 0.65
+        self.highs = 0.0 if self.highs < 0.005 else self.highs * 0.65
+        self.energy = 0.0 if self.energy < 0.005 else self.energy * 0.65
+        self.beat = False
+        self.beat_strength = 0.0 if self.beat_strength < 0.005 else self.beat_strength * 0.65
 
     def start(self):
         if not HAS_AUDIO or self.running:
@@ -108,6 +122,10 @@ class AudioToneAnalyzer:
                             self.last_error = str(e)
                             break  # Break inner loop -> reconnect to new default output device
                         time.sleep(0.025)
+                        continue
+
+                    if not self._gate_open:
+                        self.decay_muted_step()
                         continue
 
                     samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0

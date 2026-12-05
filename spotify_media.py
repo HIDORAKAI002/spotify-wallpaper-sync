@@ -14,9 +14,107 @@ import aiohttp
 
 from media_fallback import (
     fetch_itunes_track_metadata,
+    list_browser_window_titles,
     probe_fallback_media,
     send_media_key_fallback,
 )
+
+_BROWSER_APP_HINTS = (
+    ("chrome", "chrome.exe"),
+    ("msedge", "msedge.exe"),
+    ("edge", "msedge.exe"),
+    ("brave", "brave.exe"),
+    ("opera", "opera.exe"),
+    ("vivaldi", "vivaldi.exe"),
+    ("firefox", "firefox.exe"),
+)
+
+_NON_SPOTIFY_SOURCE_RE = re.compile(
+    r"\b(aniwave|hianime|9anime|gogoanime|zoro\.to|aniwatch|crunchyroll|funimation|hidive|bilibili|netflix|disney\+|prime\s*video|twitch|youtube(?:\s+music)?|apple\s*music|tidal|soundcloud|dailymotion|vimeo)\b"
+    r"|\b(?:episode|ep)\s*\d+\b|\bs\d{1,2}\s*e\d{1,2}\b|\.(?:mp4|mkv|webm|avi|mov)\b",
+    re.I,
+)
+
+
+def _is_browser_app_id(app_id: str) -> bool:
+    app_l = (app_id or "").strip().lower()
+    if app_l == "browser":
+        return True
+    return any(tok in app_l for tok, _ in _BROWSER_APP_HINTS)
+
+
+def _exe_for_app_id(app_id: str) -> str:
+    app_l = (app_id or "").strip().lower()
+    if "spotify" in app_l:
+        return "spotify.exe"
+    for tok, exe in _BROWSER_APP_HINTS:
+        if tok in app_l:
+            return exe
+    return ""
+
+
+def _is_spotify_bridge_payload(data: dict) -> bool:
+    if not isinstance(data, dict):
+        return False
+    origin = str(data.get("origin") or "").strip().lower()
+    if origin and not origin.startswith("https://open.spotify.com"):
+        return False
+    src = str(data.get("source_app") or "").strip().lower()
+    if src and _NON_SPOTIFY_SOURCE_RE.search(src):
+        return False
+    title = str(data.get("title") or "").strip()
+    artist = str(data.get("artist") or "").strip()
+    if _NON_SPOTIFY_SOURCE_RE.search(f"{title} {artist}"):
+        return False
+    return bool(title and artist)
+
+
+def is_allowed_spotify_gsmtc_session(
+    app_id: str,
+    title: str,
+    artist: str,
+    album: str,
+    browser_titles: Optional[list[tuple[str, str]]] = None,
+    bridge_match: bool = False,
+) -> bool:
+    """
+    Allows ONLY Spotify Desktop sessions and verified Spotify Web Player (open.spotify.com)
+    browser sessions. Strictly blocks anime/video sites, YouTube, IDE videos, and non-Spotify players.
+    """
+    app_l = (app_id or "").strip().lower()
+    if "spotify" in app_l:
+        return True
+    if not _is_browser_app_id(app_id):
+        return False
+
+    t = (title or "").strip()
+    a = (artist or "").strip()
+    al = (album or "").strip()
+    if not t or not a:
+        return False
+    if _NON_SPOTIFY_SOURCE_RE.search(f"{t} {a}"):
+        return False
+    if bridge_match:
+        return True
+
+    t_low = t.lower()
+    a_low = a.lower()
+    if browser_titles is not None:
+        has_spotify_bullet = False
+        for _, raw_win in browser_titles:
+            w_low = raw_win.lower()
+            if t_low in w_low and (
+                "youtube" in w_low or "aniwave" in w_low or "hianime" in w_low
+                or "crunchyroll" in w_low or "apple music" in w_low or " - tidal" in w_low
+            ) and "\u2022" not in raw_win and "\u00b7" not in raw_win:
+                return False
+            if (f"{t_low} \u2022 {a_low}" in w_low or f"{t_low} \u00b7 {a_low}" in w_low) and not _NON_SPOTIFY_SOURCE_RE.search(w_low):
+                has_spotify_bullet = True
+        if has_spotify_bullet:
+            return True
+
+    # Spotify Web Player (open.spotify.com) consistently populates both artist and album metadata
+    return bool(a and al)
 
 try:
     from PIL import Image, ImageFile
@@ -195,6 +293,7 @@ class SpotifyMediaTracker:
         self.artist: str = ""
         self.album: str = ""
         self.source_app: str = ""
+        self.source_exe: str = ""
         self.is_playing: bool = False
         self.duration_sec: float = 0.0
         self._anchor_pos_sec: float = 0.0
@@ -248,6 +347,8 @@ class SpotifyMediaTracker:
     def update_bridge_state(self, data: dict):
         if not isinstance(data, dict) or not str(data.get("title") or "").strip():
             return
+        if not _is_spotify_bridge_payload(data):
+            return
         cleaned = dict(data)
         cleaned["duration_sec"] = max(0.0, _safe_float(data.get("duration_sec"), 0.0))
         cleaned["position_sec"] = max(0.0, _safe_float(data.get("position_sec"), 0.0))
@@ -295,6 +396,7 @@ class SpotifyMediaTracker:
         self.artist = ""
         self.album = ""
         self.source_app = ""
+        self.source_exe = ""
         self.duration_sec = 0.0
         self._duration_estimated = False
         self.is_playing = False
@@ -313,14 +415,19 @@ class SpotifyMediaTracker:
         when Windows GSMTC is timed out or reports no active session.
         """
         now_mono = time.monotonic()
-        bridge_fresh = self._bridge_state is not None and (now_mono - self._bridge_updated_at) <= 6.5
+        bridge_fresh = (
+            self._bridge_state is not None
+            and (now_mono - self._bridge_updated_at) <= 6.5
+            and _is_spotify_bridge_payload(self._bridge_state)
+        )
 
         if bridge_fresh:
             b = self._bridge_state
             new_title = str(b.get("title") or "").strip()
             new_artist = str(b.get("artist") or "").strip()
             new_album = str(b.get("album") or "").strip()
-            source_app = str(b.get("source_app") or "Browser Bridge").strip()
+            source_app = str(b.get("source_app") or "Spotify Web").strip()
+            source_exe = _exe_for_app_id(source_app) or "chrome.exe"
             playing = bool(b.get("is_playing", False))
             dur = max(0.0, _safe_float(b.get("duration_sec"), 0.0))
             pos = max(0.0, _safe_float(b.get("position_sec"), 0.0))
@@ -339,6 +446,7 @@ class SpotifyMediaTracker:
             new_artist = fb["artist"]
             new_album = ""
             source_app = fb["source_app"]
+            source_exe = fb.get("exe_name") or _exe_for_app_id(source_app)
             playing = bool(fb["is_playing"])
             dur = 0.0
             pos = 0.0
@@ -368,6 +476,7 @@ class SpotifyMediaTracker:
         elif track_changed:
             self.album = ""
         self.source_app = source_app
+        self.source_exe = source_exe
         self.is_playing = playing
         if dur > 0:
             self.duration_sec = dur
@@ -550,11 +659,14 @@ class SpotifyMediaTracker:
                     current = None
 
             # A closed or changing session can throw while its neighbours remain valid.
+            # Accept ONLY Spotify Desktop apps and browser sessions (which are strictly validated below).
             candidates = []
             has_current_in_list = False
             for session in sessions:
                 try:
                     app_id = (session.source_app_user_model_id or "").lower()
+                    if "spotify" not in app_id and not _is_browser_app_id(app_id):
+                        continue
                     info = session.get_playback_info()
                     playing = bool(info and info.playback_status == PlaybackStatus.PLAYING)
                     is_cur = current is not None and (
@@ -566,7 +678,8 @@ class SpotifyMediaTracker:
                 except Exception:
                     continue
             if current is not None and not has_current_in_list:
-                candidates.append((current, cur_app, cur_playing, True))
+                if "spotify" in cur_app or _is_browser_app_id(cur_app):
+                    candidates.append((current, cur_app, cur_playing, True))
 
             ordered_candidates = []
             seen_ids = set()
@@ -594,7 +707,59 @@ class SpotifyMediaTracker:
             for session, _, _, _ in candidates:
                 _push_cand(session)
 
-            if not ordered_candidates:
+            now_mono_scan = time.monotonic()
+            need_browser_titles = any("spotify" not in app for _, app, _, _ in candidates)
+            browser_titles = None
+            if need_browser_titles and ordered_candidates:
+                loop = asyncio.get_running_loop()
+                browser_titles = await loop.run_in_executor(None, list_browser_window_titles)
+
+            chosen = None
+            props = None
+            pb = None
+            tl = None
+            last_cand_err = None
+            bridge_ok = (
+                self._bridge_state is not None
+                and (now_mono_scan - self._bridge_updated_at) <= 6.5
+                and _is_spotify_bridge_payload(self._bridge_state)
+            )
+            b_title = str((self._bridge_state or {}).get("title") or "").strip().lower()
+            b_artist = str((self._bridge_state or {}).get("artist") or "").strip().lower()
+
+            for cand_session in ordered_candidates:
+                try:
+                    c_props = await _await_winrt_op(cand_session.try_get_media_properties_async(), 1.0)
+                    c_app = cand_session.source_app_user_model_id or ""
+                    c_title = (c_props.title or "").strip() if c_props else ""
+                    c_artist = (c_props.artist or "").strip() if c_props else ""
+                    c_album = (c_props.album_title or "").strip() if c_props else ""
+                    is_bridge_match = bool(
+                        bridge_ok and c_title and c_title.lower() == b_title and (not b_artist or c_artist.lower() == b_artist)
+                    )
+                    transient_skip = (
+                        not c_title
+                        and self.title
+                        and c_app == self.source_app
+                        and (now_mono_scan - self._last_metadata_at) < 2.0
+                    )
+                    if not transient_skip and not is_allowed_spotify_gsmtc_session(
+                        c_app, c_title, c_artist, c_album,
+                        browser_titles=browser_titles,
+                        bridge_match=is_bridge_match,
+                    ):
+                        continue
+                    c_pb = cand_session.get_playback_info()
+                    c_tl = cand_session.get_timeline_properties()
+                    chosen, props, pb, tl = cand_session, c_props, c_pb, c_tl
+                    break
+                except Exception as exc:
+                    last_cand_err = exc
+                    continue
+
+            if chosen is None:
+                if last_cand_err is not None:
+                    raise last_cand_err
                 fb_snap = await self._poll_fallback_sources(None)
                 if fb_snap is not None and fb_snap.get("is_playing"):
                     self._empty_since = None
@@ -612,30 +777,10 @@ class SpotifyMediaTracker:
                 self._clear_active_track()
                 return self.snapshot()
 
-            chosen = None
-            props = None
-            pb = None
-            tl = None
-            last_cand_err = None
-            for cand_session in ordered_candidates:
-                try:
-                    c_props = await _await_winrt_op(cand_session.try_get_media_properties_async(), 1.0)
-                    c_pb = cand_session.get_playback_info()
-                    c_tl = cand_session.get_timeline_properties()
-                    chosen, props, pb, tl = cand_session, c_props, c_pb, c_tl
-                    break
-                except Exception as exc:
-                    last_cand_err = exc
-                    continue
-
-            if chosen is None:
-                if last_cand_err is not None:
-                    raise last_cand_err
-                raise RuntimeError("No readable GSMTC session available")
-
             self._empty_polls = 0
             self._empty_since = None
             self._session = chosen
+            self.source_exe = _exe_for_app_id(chosen.source_app_user_model_id or "")
             controls = getattr(pb, "controls", None)
             self._playback_controls = {
                 "play": bool(getattr(controls, "is_play_enabled", False)),

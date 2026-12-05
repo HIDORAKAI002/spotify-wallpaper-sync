@@ -16,15 +16,24 @@ class MediaFallbackTitleTests(unittest.TestCase):
         self.assertIsNone(mf.parse_media_window_title("spotify.exe", "Spotify Premium"))
         self.assertIsNone(mf.parse_media_window_title("chrome.exe", "Spotify - Web Player - Google Chrome"))
 
-    def test_parses_browser_bullet_and_youtube_titles(self):
+    def test_parses_spotify_web_bullets_and_rejects_anime_and_youtube_titles(self):
         chrome = mf.parse_media_window_title("chrome.exe", "Paaro \u2022 Aditya Rikhari - Google Chrome")
-        self.assertEqual(chrome, {"title": "Paaro", "artist": "Aditya Rikhari", "source_app": "Chrome (Fallback)"})
+        self.assertEqual(chrome, {"title": "Paaro", "artist": "Aditya Rikhari", "source_app": "Chrome (Spotify Web)"})
 
-        edge_yt = mf.parse_media_window_title("msedge.exe", "Aditya Rikhari - Paaro - YouTube - Microsoft Edge")
-        self.assertEqual(edge_yt, {"title": "Paaro", "artist": "Aditya Rikhari", "source_app": "Edge (Fallback)"})
+        edge = mf.parse_media_window_title("msedge.exe", "her \u00b7 JVKE - Microsoft Edge")
+        self.assertEqual(edge, {"title": "her", "artist": "JVKE", "source_app": "Edge (Spotify Web)"})
 
-        generic_yt = mf.parse_media_window_title("chrome.exe", "Lo-fi Beats Mix - YouTube - Google Chrome")
-        self.assertEqual(generic_yt, {"title": "Lo-fi Beats Mix", "artist": "YouTube", "source_app": "Chrome (Fallback)"})
+        self.assertIsNone(mf.parse_media_window_title("chrome.exe", "Aniwave - A Returner's Magic Should Be Special Episode 5 - Google Chrome"))
+        self.assertIsNone(mf.parse_media_window_title("chrome.exe", "Watch Solo Leveling \u2022 HiAnime - Google Chrome"))
+        self.assertIsNone(mf.parse_media_window_title("msedge.exe", "Aditya Rikhari - Paaro - YouTube - Microsoft Edge"))
+        self.assertIsNone(mf.parse_media_window_title("chrome.exe", "Lo-fi Beats Mix - YouTube - Google Chrome"))
+        self.assertIsNone(mf.parse_media_window_title("chrome.exe", "Track - Apple Music - Google Chrome"))
+
+    def test_coreaudio_spotify_gate_checks_target_executable(self):
+        with patch.object(mf.os, "name", "nt"), \
+             patch.object(mf, "read_coreaudio_active_exes", return_value={"chrome.exe": (True, 0.42), "spotify.exe": (False, 0.0)}):
+            self.assertFalse(mf.is_spotify_audio_active("spotify.exe"))
+            self.assertTrue(mf.is_spotify_audio_active("chrome.exe"))
 
     def test_ignores_editor_and_non_media_titles(self):
         self.assertIsNone(mf.parse_media_window_title("Code.exe", "Paaro \u2022 Aditya Rikhari"))

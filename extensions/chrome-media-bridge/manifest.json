@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Spotify Wallpaper Sync Bridge",
   "version": "1.0.0",
-  "description": "Streams exact browser track metadata and playback timestamps to Spotify Wallpaper Sync.",
+  "description": "Streams exact Spotify Web track metadata and playback timestamps to Spotify Wallpaper Sync.",
   "permissions": [],
   "host_permissions": [
     "http://127.0.0.1:8787/*"
@@ -10,11 +10,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://open.spotify.com/*",
-        "https://music.youtube.com/*",
-        "https://www.youtube.com/*",
-        "https://music.apple.com/*",
-        "https://listen.tidal.com/*"
+        "https://open.spotify.com/*"
       ],
       "js": [
         "content.js"

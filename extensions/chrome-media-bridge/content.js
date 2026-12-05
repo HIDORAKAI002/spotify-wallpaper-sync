@@ -1,4 +1,5 @@
 (() => {
+  if (location.hostname !== "open.spotify.com") return;
   const ENDPOINT = "http://127.0.0.1:8787/api/media_bridge";
   let lastSig = "";
   let lastSentAt = 0;
@@ -44,7 +45,8 @@
       position_sec: Math.round(positionSec * 1000) / 1000,
       is_playing: !!isPlaying,
       artwork_url: bestArt,
-      source_app: "Chrome Bridge",
+      source_app: "Spotify Web",
+      origin: location.origin,
     };
   }
 

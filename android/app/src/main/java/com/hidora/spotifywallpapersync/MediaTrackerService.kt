@@ -123,10 +123,7 @@ class MediaTrackerService : NotificationListenerService() {
                     c.playbackState?.state == PlaybackState.STATE_PLAYING
                 ) return c
             }
-            for (c in list) {
-                if (c.playbackState?.state == PlaybackState.STATE_PLAYING) return c
-            }
-            return list.firstOrNull { it.packageName.contains("spotify", ignoreCase = true) } ?: list.firstOrNull()
+            return list.firstOrNull { it.packageName.contains("spotify", ignoreCase = true) }
         }
 
         fun playbackCapabilities(): JSONObject {

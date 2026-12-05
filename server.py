@@ -9,9 +9,10 @@ import urllib.request
 from pathlib import Path
 from aiohttp import web
 
-from spotify_media import SpotifyMediaTracker
+from spotify_media import SpotifyMediaTracker, _exe_for_app_id
 from lyrics_engine import LyricsEngine, build_demo_lyrics
 from audio_analyzer import AudioToneAnalyzer
+from media_fallback import is_spotify_audio_active
 from wallpaper_host import (
     WindowsWallpaperHost,
     get_monitor_layout,
@@ -257,6 +258,7 @@ class WallpaperSyncServer:
 
     async def media_and_telemetry_loop(self):
         last_media_poll = 0.0
+        last_audio_gate_check = 0.0
         last_exclusive_check = 0.0
         last_fs_check = 0.0
         last_monitor_check = 0.0
@@ -296,6 +298,19 @@ class WallpaperSyncServer:
                 if now - last_media_poll >= 0.12 and (media_task is None or media_task.done()):
                     last_media_poll = now
                     media_task = asyncio.create_task(self._poll_media())
+
+                if now - last_audio_gate_check >= 0.25:
+                    last_audio_gate_check = now
+                    if self.demo_mode:
+                        self.audio.set_audio_gate(True)
+                    else:
+                        snap = self.media.snapshot()
+                        if snap.get("is_playing") and snap.get("track_id"):
+                            expected_exe = getattr(self.media, "source_exe", "") or _exe_for_app_id(snap.get("source_app", ""))
+                            allowed_audio = await loop.run_in_executor(None, is_spotify_audio_active, expected_exe)
+                            self.audio.set_audio_gate(allowed_audio)
+                        else:
+                            self.audio.set_audio_gate(False)
 
                 # Auto-heal transient failed/missing lyric fetches while track is playing
                 if now - last_heal_check >= 6.0:
