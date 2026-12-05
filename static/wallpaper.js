@@ -790,8 +790,8 @@ function render() {
         ctx.lineCap = "round";
         const grad = ctx.createLinearGradient(tx, ty, sx1, sy1);
         grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52 * decay)`);
-        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96 * decay)`);
+        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${(0.52 * decay).toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${(0.96 * decay).toFixed(4)})`);
 
         ctx.strokeStyle = grad;
         ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
@@ -886,8 +886,8 @@ function render() {
     const rem = n.expireAt - songTime;
 
     const fadeIn = easeOutCubic(Math.min(1, age / 0.18));
-    const fadeOut = Math.pow(Math.min(1, rem / 0.75), 1.4);
-    const alpha = fadeIn * fadeOut;
+    const fadeOut = Math.pow(Math.max(0, Math.min(1, rem / 0.75)), 1.4);
+    const alpha = Math.max(0, Math.min(1, fadeIn * fadeOut));
     const isCurrent = displayMode === "word" && songTime < n.wordEnd;
     const isActiveLine = displayMode === "line" && songTime < n.wordEnd + 0.25;
     const animationScale = visualOptions.text_animation === "pop" && !reducedMotion.matches ? 0.7 + 0.3 * easeOutCubic(Math.min(1, age / 0.3)) : 0.92 + 0.08 * fadeIn;

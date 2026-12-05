@@ -1,3 +1,5 @@
+import pathlib
+import re
 import unittest
 from unittest.mock import patch
 from aiohttp.test_utils import AioHTTPTestCase
@@ -54,6 +56,13 @@ class WebSocketTests(AioHTTPTestCase):
             result = await ws.receive_json()
             self.assertEqual(result['type'], 'media_control_result')
             self.assertFalse(result['result']['ok'])
+
+    def test_wallpaper_canvas_rgba_templates_are_interpolated(self):
+        src = pathlib.Path(__file__).resolve().parents[1].joinpath('static', 'wallpaper.js').read_text(encoding='utf-8')
+        for match in re.finditer(r'`rgba\(([^`]+)`', src):
+            raw_without_expr = re.sub(r'\$\{[^}]+\}', '0', match.group(1))
+            self.assertNotIn('*', raw_without_expr, f"Uninterpolated math in rgba(): {match.group(0)}")
+            self.assertNotIn('+', raw_without_expr, f"Uninterpolated math in rgba(): {match.group(0)}")
 
 if __name__ == '__main__':
     unittest.main()
