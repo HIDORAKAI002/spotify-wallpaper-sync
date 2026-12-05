@@ -284,7 +284,10 @@ class WallpaperWebHost(
                 val choices = mapOf(
                     "edge" to setOf("off", "album", "rgb"),
                     "art" to setOf("off", "cover", "zoom"),
-                    "text_animation" to setOf("fade", "pop", "slide"),
+                    "text_animation" to setOf(
+                        "fade", "pop", "slide", "curtain", "cylinder",
+                        "scramble", "skew_bounce", "blur_reveal", "converge"
+                    ),
                     "emoji" to setOf("off", "color", "mono"),
                     "screen_layout" to setOf("span", "split", "lyrics_all", "art_all")
                 )

@@ -34,6 +34,19 @@ class WebSocketTests(AioHTTPTestCase):
             self.assertTrue(options['gta_transition'])
             self.assertNotEqual(options['art'], 'bad')
 
+            for preset in (
+                'fade', 'pop', 'slide', 'curtain', 'cylinder',
+                'scramble', 'skew_bounce', 'blur_reveal', 'converge'
+            ):
+                await ws.send_json({'action': 'set_visual_options', 'options': {'text_animation': preset}})
+                updated = (await ws.receive_json())['data']['visual_options']
+                self.assertEqual(updated['text_animation'], preset)
+
+            await ws.send_json({'action': 'set_visual_options', 'options': {'text_animation': 'invalid_fx', 'edge': 'album'}})
+            rejected = (await ws.receive_json())['data']['visual_options']
+            self.assertEqual(rejected['text_animation'], 'converge')
+            self.assertEqual(rejected['edge'], 'album')
+
     async def test_media_bridge_endpoint_updates_tracker_state(self):
         opt = await self.client.options('/api/media_bridge')
         self.assertEqual(opt.status, 204)

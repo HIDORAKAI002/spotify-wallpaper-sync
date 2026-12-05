@@ -38,7 +38,23 @@ VALID_THEMES = {"monochrome", "album_full", "album_lyrics", "album_cover"}
 VALID_FONTS = {"cormorant", "playfair", "sans", "mono"}
 VALID_EFFECTS = {"shooting_star", "constellation", "beat_pulse", "minimal_drift", "ascii_matrix"}
 VISUAL_DEFAULTS = {"edge": "off", "art": "off", "text_animation": "fade", "visualizer": False, "camera": False, "gta_transition": False, "emoji": "off", "screen_layout": "span"}
-VISUAL_CHOICES = {"edge": {"off", "album", "rgb"}, "art": {"off", "cover", "zoom"}, "text_animation": {"fade", "pop", "slide"}, "emoji": {"off", "color", "mono"}, "screen_layout": {"span", "split", "lyrics_all", "art_all"}}
+VISUAL_CHOICES = {
+    "edge": {"off", "album", "rgb"},
+    "art": {"off", "cover", "zoom"},
+    "text_animation": {
+        "fade",
+        "pop",
+        "slide",
+        "curtain",
+        "cylinder",
+        "scramble",
+        "skew_bounce",
+        "blur_reveal",
+        "converge",
+    },
+    "emoji": {"off", "color", "mono"},
+    "screen_layout": {"span", "split", "lyrics_all", "art_all"},
+}
 
 def valid_visual_options(options):
     if not isinstance(options, dict):

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotify Wallpaper Sync</title>
+  <link rel="icon" href="data:," />
   <script>
     if (location.search.indexOf("wallpaper=1") !== -1) document.title = "SWS::WallpaperLayer";
   </script>
@@ -129,12 +130,27 @@
     </div>
 
     <div class="sd-section" data-settings-section="motion">
+      <div class="sd-label">Text Animation</div>
+      <div class="sd-grid sd-grid-3" id="sdTextAnimGrid">
+        <button type="button" class="sd-choice active" data-text-anim="fade">Fade</button>
+        <button type="button" class="sd-choice" data-text-anim="pop">Pop</button>
+        <button type="button" class="sd-choice" data-text-anim="slide">Slide</button>
+        <button type="button" class="sd-choice" data-text-anim="curtain">Curtain</button>
+        <button type="button" class="sd-choice" data-text-anim="cylinder">Cylinder</button>
+        <button type="button" class="sd-choice" data-text-anim="scramble">Scramble</button>
+        <button type="button" class="sd-choice" data-text-anim="skew_bounce">Skew</button>
+        <button type="button" class="sd-choice" data-text-anim="blur_reveal">Optical</button>
+        <button type="button" class="sd-choice" data-text-anim="converge">Converge</button>
+      </div>
+    </div>
+
+    <div class="sd-section" data-settings-section="motion">
       <div class="sd-label-row">
         <span class="sd-label">Star &amp; Trail Size</span>
         <span class="sd-val" id="sdStarVal">1.0x</span>
       </div>
       <input class="sd-range" id="sdStarRange" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
-      <div class="sd-note">Engine: Built-in 60 FPS Canvas · GSAP slot ready</div>
+      <div class="sd-note">Engine: 60 FPS Kinetic Canvas · 9 Text FX</div>
     </div>
 
     <div class="sd-section" data-settings-section="lyrics">
@@ -197,9 +213,9 @@
   <div class="cmd-palette hidden" id="cmdPalette">
     <div class="cmd-input-row">
       <span class="cmd-prompt">&gt;</span>
-      <input type="text" id="cmdInput" placeholder="theme | effect | font | mode | offset -100 | clock | hud | demo | refetch" autocomplete="off" />
+      <input type="text" id="cmdInput" placeholder="theme | effect | anim | font | mode | offset | demo" autocomplete="off" />
     </div>
-    <div class="cmd-hint">Enter to run · Esc to close · Keys: [T]heme [E]ffect [M]ode [C]lock [H]ide dock</div>
+    <div class="cmd-hint">Enter to run · Esc to close · Keys: [T]heme [E]ffect [A]nim [M]ode [C]lock [H]ide dock</div>
   </div>
 
   <div class="toast" id="toast"></div>

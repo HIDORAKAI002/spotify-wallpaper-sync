@@ -373,6 +373,174 @@ function quadPoint(p0, pc, p1, t) {
   return u * u * p0 + 2 * u * t * pc + t * t * p1;
 }
 
+const SCRAMBLE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%&*";
+const TEXT_ANIM_ORDER = ["fade", "pop", "slide", "curtain", "cylinder", "scramble", "skew_bounce", "blur_reveal", "converge"];
+
+function getScrambledWord(word, enterP, seed) {
+  if (!word || enterP >= 0.92) return word;
+  const lockRatio = easeOutCubic(Math.min(1, enterP / 0.92));
+  const locked = Math.floor(lockRatio * word.length);
+  const step = Math.floor(enterP * 16);
+  let out = "";
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (i < locked || /\s|[.,!?'"()-]/.test(ch)) {
+      out += ch;
+    } else {
+      const idx = Math.abs(seed * 31 + i * 17 + step * 7) % SCRAMBLE_GLYPHS.length;
+      out += SCRAMBLE_GLYPHS[idx];
+    }
+  }
+  return out;
+}
+
+function computeTextAnimState(animMode, enterP, evictFade, naturalFade, isCurrent) {
+  const state = {
+    scaleX: 1,
+    scaleY: 1,
+    skewX: 0,
+    enterY: 0,
+    clipRatio: 1,
+    letterSpacingExtra: 0,
+    blurPx: 0,
+    ghostAlpha: 0,
+  };
+  if (reducedMotion.matches) {
+    state.scaleX = 0.98 + 0.02 * easeOutCubic(enterP);
+    state.scaleY = state.scaleX;
+    return state;
+  }
+  const eCubic = easeOutCubic(enterP);
+  const eExpo = easeOutExpo(enterP);
+  const eBack = easeOutBack(enterP);
+  const exitFactor = Math.min(evictFade, naturalFade);
+
+  switch (animMode) {
+    case "pop":
+      state.scaleX = 0.62 + 0.38 * eBack;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 12;
+      break;
+    case "slide":
+      state.scaleX = 0.96 + 0.04 * eCubic;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 36;
+      break;
+    case "curtain":
+      state.scaleX = 0.97 + 0.03 * eCubic;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 10;
+      state.clipRatio = Math.max(0.02, eExpo * (exitFactor < 0.85 ? Math.max(0.05, exitFactor / 0.85) : 1));
+      state.ghostAlpha = isCurrent ? 0.11 : 0;
+      break;
+    case "cylinder": {
+      const pitch = (1 - eExpo) * (Math.PI * 0.48);
+      state.scaleX = 0.92 + 0.08 * eCubic;
+      state.scaleY = Math.max(0.08, Math.cos(pitch));
+      state.enterY = -Math.sin(pitch) * 18;
+      state.ghostAlpha = isCurrent ? 0.10 : 0;
+      break;
+    }
+    case "scramble":
+      state.scaleX = 0.98 + 0.02 * eCubic;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 8;
+      state.ghostAlpha = isCurrent ? 0.12 : 0;
+      break;
+    case "skew_bounce":
+      state.scaleX = 0.84 + 0.16 * eBack;
+      state.scaleY = state.scaleX;
+      state.skewX = (1 - eBack) * -0.34;
+      state.enterY = (1 - eBack) * 24;
+      state.ghostAlpha = isCurrent ? 0.11 : 0;
+      break;
+    case "blur_reveal": {
+      const enterBlur = (1 - easeOutCubic(Math.min(1, enterP / 0.88))) * 9.5;
+      const exitBlur = exitFactor < 0.9 ? (1 - exitFactor / 0.9) * 7.5 : 0;
+      state.blurPx = enterBlur + exitBlur;
+      state.scaleX = 1.07 - 0.07 * eCubic;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 8;
+      break;
+    }
+    case "converge":
+      state.scaleX = 0.96 + 0.04 * eCubic;
+      state.scaleY = state.scaleX;
+      state.letterSpacingExtra = (1 - eExpo) * 0.42;
+      state.enterY = (1 - eExpo) * 8;
+      state.ghostAlpha = isCurrent ? 0.11 : 0;
+      break;
+    default:
+      state.scaleX = 0.94 + 0.06 * eCubic;
+      state.scaleY = state.scaleX;
+      state.enterY = (1 - eExpo) * 12;
+      break;
+  }
+  return state;
+}
+
+function drawSpacedWord(displayStr, centerX, extraPx, doStroke) {
+  if (extraPx <= 0.6 || displayStr.length <= 1) {
+    if (doStroke) ctx.strokeText(displayStr, centerX, 0);
+    else ctx.fillText(displayStr, centerX, 0);
+    return;
+  }
+  const chars = Array.from(displayStr);
+  const widths = chars.map(ch => ctx.measureText(ch).width);
+  let totalW = 0;
+  for (let c = 0; c < widths.length; c++) totalW += widths[c] + (c > 0 ? extraPx : 0);
+  let cursor = centerX - totalW * 0.5;
+  for (let c = 0; c < chars.length; c++) {
+    const cx = cursor + widths[c] * 0.5;
+    if (doStroke) ctx.strokeText(chars[c], cx, 0);
+    else ctx.fillText(chars[c], cx, 0);
+    cursor += widths[c] + extraPx;
+  }
+}
+
+function drawEditorialLyricRun(displayStr, textX, alpha, rgb, fontSize, useGlow, animState, sprite, emojiX, esize) {
+  const [cr, cg, cb] = rgb;
+  const glowA = (alpha * 0.18).toFixed(4);
+  const strokeA = (alpha * animState.ghostAlpha).toFixed(4);
+  const mainA = alpha.toFixed(4);
+  const extraPx = animState.letterSpacingExtra * fontSize;
+  const useBlur = animState.blurPx >= 0.4 && "filter" in ctx;
+
+  if (useBlur) ctx.filter = `blur(${animState.blurPx.toFixed(1)}px)`;
+
+  if (animState.clipRatio < 0.995) {
+    const rawW = ctx.measureText(displayStr).width + Math.max(0, displayStr.length - 1) * extraPx + (sprite ? esize + fontSize * 0.4 : 0);
+    const boxW = Math.max(20, rawW + 24);
+    const clipW = boxW * animState.clipRatio;
+    ctx.beginPath();
+    ctx.rect(-boxW * 0.5, -fontSize * 0.9, clipW, fontSize * 1.85);
+    ctx.clip();
+  }
+
+  if (animState.ghostAlpha > 0.01) {
+    ctx.save();
+    ctx.scale(1.08, 1.08);
+    ctx.lineWidth = Math.max(1, fontSize * 0.022);
+    ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${strokeA})`;
+    drawSpacedWord(displayStr, textX, extraPx, true);
+    ctx.restore();
+  }
+
+  if (useGlow) {
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${glowA})`;
+    if (extraPx > 0.6) drawSpacedWord(displayStr, textX, extraPx, false);
+    else ctx.fillText(displayStr, textX, 1.5);
+  }
+  ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${mainA})`;
+  drawSpacedWord(displayStr, textX, extraPx, false);
+
+  if (sprite) {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite, emojiX - esize * 0.5, -esize * 0.5, esize, esize);
+  }
+  if (useBlur) ctx.filter = "none";
+}
+
 // Pure tiny 4-point star at the head of the straight shooting star (zero shadowBlur for locked 60 FPS)
 function drawStarPoint(x, y, radius, alpha, rgb = [255, 255, 255]) {
   const a = Math.max(0, Math.min(1, alpha));
@@ -474,6 +642,9 @@ function applyThemeUI() {
   });
   document.querySelectorAll("[data-effect]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.effect === activeEffect);
+  });
+  document.querySelectorAll("[data-text-anim]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.textAnim === visualOptions.text_animation);
   });
   if ($("sdStarRange") && document.activeElement !== $("sdStarRange")) {
     $("sdStarRange").value = String(starScale);
@@ -1089,26 +1260,20 @@ function render() {
 
     const isCurrent = displayMode === "word" && songTime < n.wordEnd;
     const isActiveLine = displayMode === "line" && songTime < n.wordEnd + 0.25;
-    let animationScale = 0.94 + 0.06 * fadeIn;
-    if (!reducedMotion.matches) {
-      if (visualOptions.text_animation === "pop") {
-        animationScale = 0.62 + 0.38 * easeOutBack(enterP);
-      } else if (visualOptions.text_animation === "slide") {
-        animationScale = 0.96 + 0.04 * fadeIn;
-      }
-    }
+    const animMode = visualOptions.text_animation || "fade";
+    const animState = computeTextAnimState(animMode, enterP, evictFade, naturalFade, isCurrent || isActiveLine);
     const exitScale = (n.evictAt !== null && n.evictAt !== undefined)
       ? 0.92 + 0.08 * evictFade
       : 1;
-    const scale = (animationScale + beatBreath) * (isCurrent ? 1.22 : 1) * exitScale;
+    const liveMult = (isCurrent ? 1.22 : 1) * exitScale;
+    const scaleX = (animState.scaleX + beatBreath) * liveMult;
+    const scaleY = (animState.scaleY + beatBreath) * liveMult;
 
-    const slideDist = visualOptions.text_animation === "slide" && !reducedMotion.matches ? 36 : 12;
-    const enterY = (1 - easeOutExpo(enterP)) * slideDist;
     const exitY = (n.evictAt !== null && n.evictAt !== undefined) ? (1 - evictFade) * -12 : 0;
     const floatY = activeEffect === "minimal_drift"
       ? -age * 7
       : (reducedMotion.matches ? 0 : Math.sin(age * 2.1 + i * 0.9) * 2.5);
-    const offsetY = enterY + exitY + floatY;
+    const offsetY = animState.enterY + exitY + floatY;
 
     const nx = (n.nx !== undefined ? n.nx : n.x / Math.max(1, W)) * vw;
     const ny = (n.ny !== undefined ? n.ny : n.y / Math.max(1, H)) * vh;
@@ -1116,9 +1281,16 @@ function render() {
     const py = ny - pOff;
     if (isCurrent) drawStarPoint(px, py, 8 * starScale, alpha, [255, 190, 100]);
 
+    const renderedText = (animMode === "scramble" && !reducedMotion.matches)
+      ? getScrambledWord(n.text, enterP, (n.id || 1) + i)
+      : n.text;
+
     ctx.save();
     ctx.translate(nx, ny + offsetY);
-    ctx.scale(scale, scale);
+    if (animState.skewX !== 0) {
+      ctx.transform(1, 0, animState.skewX, 1, 0, 0);
+    }
+    ctx.scale(scaleX, scaleY);
     ctx.font = getCanvasFont(fontSize);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1129,7 +1301,8 @@ function render() {
     let emojiX = 0;
     let esize = 0;
     if (sprite) {
-      const textW = ctx.measureText(n.text).width;
+      const extraSpreadW = (animState.letterSpacingExtra || 0) * fontSize * Math.max(0, renderedText.length - 1);
+      const textW = ctx.measureText(renderedText).width + extraSpreadW;
       esize = Math.round(fontSize * 0.68);
       const gap = Math.round(fontSize * 0.24);
       const totalW = textW + gap + esize;
@@ -1142,16 +1315,7 @@ function render() {
       }
     }
 
-    if (theme.useGlow) {
-      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(alpha * 0.18).toFixed(4)})`;
-      ctx.fillText(n.text, textX, 1.5);
-    }
-    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha.toFixed(4)})`;
-    ctx.fillText(n.text, textX, 0);
-    if (sprite) {
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(sprite, emojiX - esize * 0.5, -esize * 0.5, esize, esize);
-    }
+    drawEditorialLyricRun(renderedText, textX, alpha, [cr, cg, cb], fontSize, theme.useGlow, animState, sprite, emojiX, esize);
     ctx.restore();
   }
 
@@ -1361,6 +1525,9 @@ function connectWS() {
             const value = visualOptions[control.dataset.visualOption];
             if (control.type === "checkbox") control.checked = !!value;
             else if (value !== undefined) updateVisualControl(control, value);
+          });
+          document.querySelectorAll("[data-text-anim]").forEach(btn => {
+            btn.classList.toggle("active", btn.dataset.textAnim === visualOptions.text_animation);
           });
         }
       }
@@ -1649,6 +1816,21 @@ async function toggleWallpaperAttach(forceAction) {
 $("wallpaperBtn").onclick = toggleWallpaperAttach;
 $("sdWallpaperBtn").onclick = toggleWallpaperAttach;
 
+function applyDrawerStagger() {
+  if (reducedMotion.matches) return;
+  let visibleIdx = 0;
+  document.querySelectorAll(".settings-drawer [data-settings-section]").forEach(section => {
+    if (section.hidden) {
+      section.classList.remove("sd-enter");
+      return;
+    }
+    section.style.setProperty("--stagger-i", String(visibleIdx++));
+    section.classList.remove("sd-enter");
+    void section.offsetHeight;
+    section.classList.add("sd-enter");
+  });
+}
+
 // Dotted ASCII Arrow Handle & Settings Drawer
 function toggleSettingsDrawer(force) {
   const drawer = $("settingsDrawer");
@@ -1659,6 +1841,7 @@ function toggleSettingsDrawer(force) {
   btn.setAttribute("aria-expanded", String(open));
   drawer.setAttribute("aria-hidden", String(!open));
   drawer.inert = !open;
+  if (open) applyDrawerStagger();
 }
 
 $("asciiArrowBtn").onclick = () => toggleSettingsDrawer();
@@ -1703,9 +1886,40 @@ const visualChoices = {
   screen_layout: [["span", "Spanning"], ["split", "Art + lyrics"], ["lyrics_all", "Lyrics on all"], ["art_all", "Art on all"]],
   edge: [["off", "Off"], ["album", "Album color"], ["rgb", "RGB"]],
   art: [["off", "Off"], ["cover", "Full screen"], ["zoom", "Moving zoom"]],
-  text_animation: [["fade", "Fade"], ["pop", "Pop"], ["slide", "Slide"]],
+  text_animation: [
+    ["fade", "Fade"],
+    ["pop", "Pop"],
+    ["slide", "Slide"],
+    ["curtain", "Curtain"],
+    ["cylinder", "Cylinder"],
+    ["scramble", "Scramble"],
+    ["skew_bounce", "Skew Bounce"],
+    ["blur_reveal", "Optical Focus"],
+    ["converge", "Converge"],
+  ],
   emoji: [["off", "Off"], ["color", "Color"], ["mono", "Monochrome"]]
 };
+
+function setTextAnimation(value, announce = true) {
+  if (!TEXT_ANIM_ORDER.includes(value)) return;
+  visualOptions.text_animation = value;
+  const cycleBtn = document.querySelector('[data-visual-option="text_animation"]');
+  if (cycleBtn) updateVisualControl(cycleBtn, value);
+  document.querySelectorAll("[data-text-anim]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.textAnim === value);
+  });
+  lastVisualUiSig = JSON.stringify(visualOptions);
+  lastThemeSetAt = performance.now();
+  sendWS({ action: "set_visual_options", options: { text_animation: value } });
+  if (announce) {
+    const label = (visualChoices.text_animation.find(item => item[0] === value) || [])[1] || value;
+    showToast(`Text FX: ${label}`);
+  }
+}
+
+document.querySelectorAll("[data-text-anim]").forEach(btn => {
+  btn.onclick = () => setTextAnimation(btn.dataset.textAnim, true);
+});
 
 function updateVisualControl(control, value) {
   const choices = visualChoices[control.dataset.visualOption] || [];
@@ -1725,6 +1939,7 @@ document.querySelectorAll("[data-settings-tab]").forEach(tab => {
       section.hidden = section.dataset.settingsSection !== group;
     });
     $("settingsDrawer").scrollTop = 0;
+    if ($("settingsDrawer").classList.contains("open")) applyDrawerStagger();
   });
 });
 document.querySelector('[data-settings-tab="look"]').click();
@@ -1736,6 +1951,10 @@ document.querySelectorAll("[data-visual-option]").forEach(control => {
     if (key === "screen_layout" && monitorViews().length < 2) return;
     const choices = visualChoices[key];
     const value = control.type === "checkbox" ? control.checked : choices[(choices.findIndex(item => item[0] === visualOptions[key]) + 1) % choices.length][0];
+    if (key === "text_animation") {
+      setTextAnimation(value, false);
+      return;
+    }
     visualOptions[key] = value;
     if (control.type !== "checkbox") updateVisualControl(control, value);
     lastVisualUiSig = JSON.stringify(visualOptions);
@@ -1846,7 +2065,15 @@ function revealDock() {
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => $("controlDock").classList.add("hidden"), 3800);
 }
-window.addEventListener("mousemove", revealDock);
+window.addEventListener("mousemove", (e) => {
+  revealDock();
+  if (!isWallpaperQuery && !reducedMotion.matches && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+    const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+    document.documentElement.style.setProperty("--px", `${(nx * 3.5).toFixed(2)}px`);
+    document.documentElement.style.setProperty("--py", `${(ny * 3.5).toFixed(2)}px`);
+  }
+});
 function toggleCmdPalette(force) {
   const pal = $("cmdPalette");
   if (!pal) return;
@@ -1874,6 +2101,9 @@ function runPaletteCommand(raw) {
     const next = effects.includes(arg) ? arg : effects[(effects.indexOf(activeEffect) + 1) % effects.length];
     activeEffect = next; lastThemeSetAt = performance.now(); applyThemeUI();
     sendWS({ action: "set_effect", effect_style: next }); showToast(`Effect: ${next}`);
+  } else if (cmd === "anim" || cmd === "text") {
+    const next = TEXT_ANIM_ORDER.includes(arg) ? arg : TEXT_ANIM_ORDER[(TEXT_ANIM_ORDER.indexOf(visualOptions.text_animation) + 1) % TEXT_ANIM_ORDER.length];
+    setTextAnimation(next, true);
   } else if (cmd === "font") {
     const next = fonts.includes(arg) ? arg : fonts[(fonts.indexOf(activeFont) + 1) % fonts.length];
     activeFont = next; lastThemeSetAt = performance.now(); applyThemeUI();
@@ -1974,6 +2204,9 @@ window.addEventListener("keydown", (e) => {
     lastThemeSetAt = performance.now(); applyThemeUI();
     sendWS({ action: "set_effect", effect_style: activeEffect });
     showToast(`Effect: ${activeEffect}`);
+  } else if (k === "a") {
+    const next = TEXT_ANIM_ORDER[(TEXT_ANIM_ORDER.indexOf(visualOptions.text_animation) + 1) % TEXT_ANIM_ORDER.length];
+    setTextAnimation(next, true);
   } else if (k === "m") {
     const modes = ["word", "line", "chat"];
     setDisplayMode(modes[(modes.indexOf(displayMode) + 1) % modes.length]);
