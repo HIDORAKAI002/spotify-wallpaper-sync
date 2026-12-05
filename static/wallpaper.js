@@ -801,24 +801,188 @@ function lyricViews() {
   return [primaryView()];
 }
 
-function _makeChatBubble(idx, lineText, isReply, enterAnim) {
+function _buildChatWordSpan(text, wordIdx, emojiMode) {
+  const span = document.createElement("span");
+  span.className = "chat-word";
+  span.textContent = text;
+  if (emojiMode === "mono") span.style.filter = "grayscale(1)";
+  span.dataset.wordIdx = String(wordIdx);
+  span.dataset.rawText = text;
+  return span;
+}
+
+function _animateChatWords(bubble, animMode, baseDelayMs = 0) {
+  if (reducedMotion.matches) return;
+  const spans = Array.from(bubble.querySelectorAll(".chat-word"));
+  if (spans.length === 0) return;
+
+  const ease = "cubic-bezier(0.16, 1, 0.3, 1)";
+  const easeSpring = "cubic-bezier(0.34, 1.56, 0.64, 1)";
+  spans.forEach((span, idx) => {
+    const delay = baseDelayMs + Math.min(idx * 42, 340);
+    if (typeof span.animate !== "function") return;
+    switch (animMode) {
+      case "pop":
+        span.animate(
+          [
+            { opacity: 0, transform: "scale(0.65) translateY(8px)" },
+            { opacity: 1, transform: "scale(1.06) translateY(-1px)", offset: 0.72 },
+            { opacity: 1, transform: "scale(1) translateY(0)" },
+          ],
+          { duration: 420, delay, easing: easeSpring, fill: "both" }
+        );
+        break;
+      case "slide":
+        span.animate(
+          [
+            { opacity: 0, transform: "translateY(16px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 440, delay, easing: ease, fill: "both" }
+        );
+        break;
+      case "curtain":
+        span.animate(
+          [
+            { opacity: 0, clipPath: "inset(0 100% 0 0)", transform: "translateY(6px)" },
+            { opacity: 1, clipPath: "inset(0 0% 0 0)", transform: "translateY(0)" },
+          ],
+          { duration: 460, delay, easing: ease, fill: "both" }
+        );
+        break;
+      case "cylinder":
+        span.animate(
+          [
+            { opacity: 0, transform: "perspective(360px) rotateX(-80deg) translateY(8px)" },
+            { opacity: 1, transform: "perspective(360px) rotateX(0deg) translateY(0)" },
+          ],
+          { duration: 480, delay, easing: ease, fill: "both" }
+        );
+        break;
+      case "skew_bounce":
+        span.animate(
+          [
+            { opacity: 0, transform: "skewX(-18deg) translateY(14px) scale(0.88)" },
+            { opacity: 1, transform: "skewX(3deg) translateY(-1px) scale(1.02)", offset: 0.7 },
+            { opacity: 1, transform: "skewX(0deg) translateY(0) scale(1)" },
+          ],
+          { duration: 460, delay, easing: easeSpring, fill: "both" }
+        );
+        break;
+      case "blur_reveal":
+        span.animate(
+          [
+            { opacity: 0, filter: "blur(8px)", transform: "scale(1.06) translateY(4px)" },
+            { opacity: 1, filter: "blur(0px)", transform: "scale(1) translateY(0)" },
+          ],
+          { duration: 480, delay, easing: ease, fill: "both" }
+        );
+        break;
+      case "converge":
+        span.animate(
+          [
+            { opacity: 0, letterSpacing: "0.22em", transform: "scale(1.04)" },
+            { opacity: 1, letterSpacing: "0em", transform: "scale(1)" },
+          ],
+          { duration: 460, delay, easing: ease, fill: "both" }
+        );
+        break;
+      case "scramble": {
+        span.animate(
+          [
+            { opacity: 0, transform: "translateY(6px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 360, delay, easing: ease, fill: "both" }
+        );
+        const orig = span.dataset.rawText || "";
+        if (orig.length > 0 && !/^\s+$/.test(orig)) {
+          const startAt = performance.now() + delay;
+          const dur = 360;
+          const tickScramble = () => {
+            if (!span.isConnected) return;
+            const p = Math.max(0, Math.min(1, (performance.now() - startAt) / dur));
+            span.textContent = p >= 0.96 ? orig : getScrambledWord(orig, p, idx + 3);
+            if (p < 0.96) requestAnimationFrame(tickScramble);
+          };
+          requestAnimationFrame(tickScramble);
+        }
+        break;
+      }
+      default:
+        span.animate(
+          [
+            { opacity: 0, transform: "translateY(10px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 420, delay, easing: ease, fill: "both" }
+        );
+        break;
+    }
+  });
+}
+
+function _animateChatBubbleEnter(bubble, isReply, baseDelayMs = 0) {
+  if (reducedMotion.matches || typeof bubble.animate !== "function") return;
+  const shiftX = isReply ? 14 : -14;
+  bubble.animate(
+    [
+      { opacity: 0, transform: `translate3d(${shiftX}px, 22px, 0) scale(0.9)` },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+    ],
+    { duration: 460, delay: baseDelayMs, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "backwards" }
+  );
+}
+
+function _exitChatBubble(el, colRect) {
+  el.dataset.leaving = "1";
+  el.classList.add("lyric-chat__message--leaving");
+  if (reducedMotion.matches || typeof el.animate !== "function") {
+    el.remove();
+    return;
+  }
+  const rect = el.getBoundingClientRect();
+  el.style.position = "absolute";
+  el.style.left = `${rect.left - colRect.left}px`;
+  el.style.top = `${rect.top - colRect.top}px`;
+  el.style.width = `${rect.width}px`;
+  const anim = el.animate(
+    [
+      { opacity: parseFloat(getComputedStyle(el).opacity) || 1, transform: "translateY(0) scale(1)", filter: "blur(0px)" },
+      { opacity: 0, transform: "translateY(-22px) scale(0.94)", filter: "blur(4px)" },
+    ],
+    { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "forwards" }
+  );
+  anim.onfinish = () => el.remove();
+}
+
+function _makeChatBubble(idx, lineText, isReply, enterAnim, baseDelayMs = 0) {
   const bubble = document.createElement("div");
   bubble.className = isReply ? "lyric-chat__message lyric-chat__message--reply" : "lyric-chat__message";
-  if (enterAnim) bubble.classList.add("lyric-chat__message--enter");
   const emoji = visualOptions.emoji === "off" ? "" : emojiForText(lineText);
-  if (emoji) {
-    const em = document.createElement("span");
-    em.textContent = emoji;
-    if (visualOptions.emoji === "mono") em.style.filter = "grayscale(1)";
-    if (idx % 2 === 0) {
-      bubble.appendChild(em);
-      bubble.appendChild(document.createTextNode(" " + lineText));
+  let wIdx = 0;
+
+  if (emoji && idx % 2 === 0) {
+    bubble.appendChild(_buildChatWordSpan(emoji, wIdx++, visualOptions.emoji));
+    bubble.appendChild(document.createTextNode(" "));
+  }
+  const tokens = String(lineText || "").split(/(\s+)/);
+  for (const tok of tokens) {
+    if (!tok) continue;
+    if (/^\s+$/.test(tok)) {
+      bubble.appendChild(document.createTextNode(tok));
     } else {
-      bubble.appendChild(document.createTextNode(lineText + " "));
-      bubble.appendChild(em);
+      bubble.appendChild(_buildChatWordSpan(tok, wIdx++, ""));
     }
-  } else {
-    bubble.textContent = lineText;
+  }
+  if (emoji && idx % 2 !== 0) {
+    bubble.appendChild(document.createTextNode(" "));
+    bubble.appendChild(_buildChatWordSpan(emoji, wIdx++, visualOptions.emoji));
+  }
+
+  if (enterAnim) {
+    _animateChatBubbleEnter(bubble, isReply, baseDelayMs);
+    _animateChatWords(bubble, visualOptions.text_animation || "fade", baseDelayMs + 40);
   }
   return bubble;
 }
@@ -835,7 +999,7 @@ function updateLyricChat(songTime) {
   if (signature === chatSignature) return;
   chatSignature = signature;
 
-  // Preserve & FLIP-animate existing columns/bubbles so text glides upward smoothly
+  // Keep existing bubbles mounted so FLIP glide + per-word animations never stutter or reset
   const startIdx = Math.max(0, current - 5);
   const viewReset = chat.children.length !== views.length;
   if (viewReset) chat.replaceChildren();
@@ -848,10 +1012,12 @@ function updateLyricChat(songTime) {
       chat.appendChild(column);
     }
     column.style.cssText = `left:${view.x + view.width * 0.14}px;top:${view.y + view.height * 0.12}px;width:${view.width * 0.72}px;height:${view.height * 0.72}px`;
+    const colRect = column.getBoundingClientRect();
 
     const existingByKey = new Map();
     const oldTops = new Map();
     for (const el of Array.from(column.children)) {
+      if (el.dataset.leaving === "1") continue;
       const key = el.dataset.msgKey;
       if (key) {
         existingByKey.set(key, el);
@@ -864,34 +1030,44 @@ function updateLyricChat(songTime) {
       wantedKeys.add(`${lyricsTrackId}:${i}`);
     }
     for (const [key, el] of existingByKey.entries()) {
-      if (!wantedKeys.has(key)) el.remove();
+      if (!wantedKeys.has(key)) {
+        existingByKey.delete(key);
+        _exitChatBubble(el, colRect);
+      }
     }
 
-    const fragment = document.createDocumentFragment();
+    const initialCascade = existingByKey.size === 0;
+    let prevBubble = null;
     for (let i = startIdx; i <= current; i++) {
       const key = `${lyricsTrackId}:${i}`;
       let bubble = existingByKey.get(key);
+      const depthFromBottom = current - i;
       if (!bubble) {
-        bubble = _makeChatBubble(i, lines[i].text, i % 2 === 1, true);
+        const cascadeDelay = initialCascade ? (i - startIdx) * 55 : 0;
+        bubble = _makeChatBubble(i, lines[i].text, i % 2 === 1, true, cascadeDelay);
         bubble.dataset.msgKey = key;
+        if (prevBubble && prevBubble.parentNode === column) prevBubble.after(bubble);
+        else column.prepend(bubble);
       }
-      fragment.appendChild(bubble);
+      bubble.classList.toggle("is-current", i === current);
+      bubble.style.opacity = depthFromBottom === 0 ? "1" : String(Math.max(0.42, 0.9 - depthFromBottom * 0.11));
+      prevBubble = bubble;
     }
-    column.appendChild(fragment);
 
-    // Invert & Play (FLIP) vertical offset on existing bubbles
-    for (const el of Array.from(column.children)) {
-      const key = el.dataset.msgKey;
-      const oldTop = oldTops.get(key);
-      if (oldTop === undefined) continue;
-      const newTop = el.getBoundingClientRect().top;
-      const deltaY = oldTop - newTop;
-      if (Math.abs(deltaY) > 1) {
-        el.style.transition = "none";
-        el.style.transform = `translateY(${deltaY}px)`;
-        void el.offsetHeight;
-        el.style.transition = "";
-        el.style.transform = "";
+    // Native Web Animations API FLIP vertical glide on existing siblings
+    if (!reducedMotion.matches) {
+      for (const [key, el] of existingByKey.entries()) {
+        if (!el.isConnected || el.dataset.leaving === "1") continue;
+        const oldTop = oldTops.get(key);
+        if (oldTop === undefined) continue;
+        const newTop = el.getBoundingClientRect().top;
+        const deltaY = oldTop - newTop;
+        if (Math.abs(deltaY) > 1 && typeof el.animate === "function") {
+          el.animate(
+            [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0px)" }],
+            { duration: 500, easing: "cubic-bezier(0.16, 1, 0.3, 1)", composite: "add" }
+          );
+        }
       }
     }
   });
@@ -1756,6 +1932,9 @@ function setDisplayMode(mode) {
   $("sdWordBtn").classList.toggle("active", mode === "word");
   $("sdLineBtn").classList.toggle("active", mode === "line");
   $("sdChatBtn").classList.toggle("active", mode === "chat");
+  if (mode !== "chat" && $("lyricChat")) {
+    $("lyricChat").replaceChildren();
+  }
   resetVisualTimeline();
   sendWS({ action: "set_display_mode", display_mode: mode });
   showToast(mode === "word" ? "Word-by-Word Mode" : mode === "chat" ? "Chat Mode" : "Phrase Mode");
@@ -1910,6 +2089,9 @@ function setTextAnimation(value, announce = true) {
   });
   lastVisualUiSig = JSON.stringify(visualOptions);
   lastThemeSetAt = performance.now();
+  if (displayMode === "chat") {
+    document.querySelectorAll(".lyric-chat__message.is-current").forEach(b => _animateChatWords(b, value, 0));
+  }
   sendWS({ action: "set_visual_options", options: { text_animation: value } });
   if (announce) {
     const label = (visualChoices.text_animation.find(item => item[0] === value) || [])[1] || value;

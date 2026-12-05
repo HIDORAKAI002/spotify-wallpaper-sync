@@ -573,8 +573,12 @@ html, body {
   align-items: flex-start;
   gap: 12px;
   overflow: hidden;
+  padding: 24px 6px 6px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 100%);
 }
 .lyric-chat__message {
+  position: relative;
   align-self: flex-start;
   width: fit-content;
   max-width: 72%;
@@ -582,13 +586,15 @@ html, body {
   border-radius: 18px 18px 18px 4px;
   background: rgba(24, 24, 30, .86);
   border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   color: var(--theme-fg, #fff);
   font-family: var(--theme-chat-font, var(--font-ui));
   font-size: clamp(16px, 2vw, 26px);
   line-height: 1.35;
   overflow-wrap: anywhere;
+  transform-origin: left bottom;
   will-change: transform, opacity;
-  transition: transform 0.48s var(--ease), opacity 0.42s var(--ease);
+  transition: opacity 0.46s var(--ease), border-color 0.46s var(--ease), box-shadow 0.46s var(--ease);
 }
 .lyric-chat__message--reply {
   align-self: flex-end;
@@ -596,11 +602,19 @@ html, body {
   max-width: 72%;
   border-radius: 18px 18px 4px 18px;
   background: rgba(34, 42, 48, .88);
-  border-color: var(--theme-accent, rgba(255, 255, 255, .28));
+  border-color: rgba(255, 255, 255, .2);
+  transform-origin: right bottom;
+}
+.lyric-chat__message.is-current {
+  border-color: var(--theme-accent, rgba(255, 255, 255, .45));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+}
+.chat-word {
+  display: inline-block;
+  will-change: transform, opacity, filter;
 }
 .lyric-chat__message--leaving {
-  opacity: 0;
-  transform: translateY(-14px) scale(0.96);
+  pointer-events: none;
 }
 .sd-note { margin-top: 8px; font-size: 10.5px; color: rgba(255,255,255,.48); }
 body.android-host .win-only { display: none !important; }
