@@ -257,6 +257,10 @@ function resetVisualTimeline() {
 }
 
 function scheduleUpcomingLyrics(songTime) {
+  if (!demoMode && trackState.track_id && lyricsTrackId && lyricsTrackId !== trackState.track_id) {
+    lyricsData = { status: "loading", lines: [], words: [] };
+    return;
+  }
   if (songTime < lastClockPos - 1.2) {
     resetVisualTimeline();
   }
@@ -991,6 +995,10 @@ function updateLyricChat(songTime) {
   const chat = $("lyricChat");
   chat.hidden = displayMode !== "chat";
   if (chat.hidden) return;
+  if (!demoMode && trackState.track_id && lyricsTrackId && lyricsTrackId !== trackState.track_id) {
+    lyricsData = { status: "loading", lines: [], words: [] };
+    chatSignature = "";
+  }
   const lines = lyricsData.lines || [];
   let current = -1;
   for (let i = 0; i < lines.length && lines[i].start <= songTime; i++) current = i;
@@ -1604,6 +1612,7 @@ function connectWS() {
     lastWsMessageAt = performance.now();
     const msg = JSON.parse(ev.data);
     if (msg.type === "lyrics") {
+      if (!demoMode && lastTrackId && msg.track_id && msg.track_id !== lastTrackId) return;
       lyricsData = msg.data || { status: "idle", lines: [], words: [] };
       lyricsTrackId = msg.track_id || "";
       resetVisualTimeline();
@@ -1768,6 +1777,10 @@ function connectWS() {
         lastTrackId = tr.track_id || "";
         albumCoverLoading = "";
         albumCoverFailedAt = 0;
+        if (!demoMode && tr.track_id !== lyricsTrackId) {
+          lyricsData = { status: d.lyrics_status || "loading", lines: [], words: [] };
+          lyricsTrackId = "";
+        }
         if (!tr.has_thumbnail) {
           albumCoverCanvas = null;
           albumArt = null;
@@ -1785,12 +1798,13 @@ function connectWS() {
       }
       if (tr.has_thumbnail && tr.track_id) loadAlbumCover(tr.track_id);
 
-      if (
-        (d.lyrics_status === "synced" || d.lyrics_status === "estimated") &&
-        d.lyrics_track_id &&
-        d.lyrics_track_id !== lyricsTrackId &&
-        performance.now() - lastLyricsPullAt > 800
-      ) {
+      const needLyricsSync = demoMode
+        ? (lyricsTrackId !== "demo::fox")
+        : (
+            (d.lyrics_status !== "loading" && (d.lyrics_track_id || "") !== lyricsTrackId) ||
+            (!!tr.track_id && lyricsTrackId !== tr.track_id && (d.lyrics_status === "synced" || d.lyrics_status === "estimated"))
+          );
+      if (needLyricsSync && performance.now() - lastLyricsPullAt > 450) {
         lastLyricsPullAt = performance.now();
         sendWS({ action: "get_lyrics" });
       }
@@ -1891,11 +1905,25 @@ setInterval(() => {
     }
     if ((!ws || ws.readyState !== WebSocket.OPEN) && (nowPerf - lastWsMessageAt > 3000)) {
       fetch("/api/state").then(r => r.ok ? r.json() : null).then(d => {
-        if (d) {
-          trackState = d.track || trackState;
-          serverLyricsStatus = d.lyrics_status || serverLyricsStatus;
+        if (!d) return;
+        const nextTr = d.track || {};
+        if ((nextTr.track_id || "") !== lastTrackId) {
+          lastTrackId = nextTr.track_id || "";
+          lyricsData = { status: d.lyrics_status || "loading", lines: [], words: [] };
+          lyricsTrackId = "";
+          resetVisualTimeline();
+          lastStatusUiSig = "";
         }
-      }).catch(() => {});
+        trackState = nextTr;
+        serverLyricsStatus = d.lyrics_status || serverLyricsStatus;
+        if ($("npTitle")) $("npTitle").textContent = nextTr.title || "Waiting for Spotify...";
+        if ($("npArtist")) $("npArtist").textContent = nextTr.artist || "Play any track on Spotify or click Try Demo";
+      }).catch(() => {
+        if (nowPerf - lastWsMessageAt > 6500 && $("npBadge")) {
+          $("npBadge").textContent = "OFFLINE";
+          $("npBadge").className = "np-badge";
+        }
+      });
     }
   }
   if (trackState.has_thumbnail && trackState.track_id && albumCoverTrackId !== trackState.track_id) {
@@ -1903,7 +1931,7 @@ setInterval(() => {
   } else if ($("npCover") && (!trackState.has_thumbnail || albumCoverTrackId !== trackState.track_id)) {
     $("npCover").hidden = true;
   }
-  if (!demoMode && trackState.track_id && (serverLyricsStatus === "synced" || serverLyricsStatus === "estimated") && lyricsTrackId !== trackState.track_id && nowPerf - lastLyricsPullAt > 1200) {
+  if (!demoMode && trackState.track_id && lyricsTrackId !== trackState.track_id && nowPerf - lastLyricsPullAt > 1200) {
     lastLyricsPullAt = nowPerf;
     sendWS({ action: "get_lyrics" });
   }

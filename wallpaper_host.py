@@ -1,6 +1,7 @@
 import ctypes
 import ctypes.wintypes as wt
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -96,6 +97,22 @@ kernel32.CloseHandle.argtypes = [wt.HANDLE]
 kernel32.CloseHandle.restype = wt.BOOL
 kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
 kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
+
+try:
+    ntdll = ctypes.windll.ntdll
+    ntdll.NtQueryInformationProcess.argtypes = [
+        wt.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wt.ULONG,
+        ctypes.POINTER(wt.ULONG),
+    ]
+    ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+except Exception:
+    ntdll = None
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT), ("Buffer", wt.LPWSTR)]
 
 TH32CS_SNAPPROCESS = 0x00000002
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -322,6 +339,82 @@ def _terminate_pid_if_browser(pid: int, allowed_pids: Optional[set[int]] = None)
             kernel32.TerminateProcess(hproc, 0)
         finally:
             kernel32.CloseHandle(hproc)
+
+
+def _get_process_command_line(pid: int) -> str:
+    if not pid or ntdll is None:
+        return ""
+    hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not hproc:
+        return ""
+    try:
+        ret_len = wt.ULONG(0)
+        ntdll.NtQueryInformationProcess(hproc, 60, None, 0, ctypes.byref(ret_len))
+        if not ret_len.value or ret_len.value > 65536:
+            return ""
+        buf = ctypes.create_string_buffer(ret_len.value)
+        status = ntdll.NtQueryInformationProcess(hproc, 60, buf, ret_len.value, ctypes.byref(ret_len))
+        if status != 0:
+            return ""
+        us = _UNICODE_STRING.from_buffer(buf)
+        return us.Buffer or ""
+    except Exception:
+        return ""
+    finally:
+        kernel32.CloseHandle(hproc)
+
+
+def _command_matches_profile_dir(cmd: str, profile_dir: str) -> bool:
+    if not cmd or not profile_dir:
+        return False
+    expected = os.path.normcase(os.path.normpath(str(profile_dir).strip().rstrip("\\/")))
+    if not expected:
+        return False
+    for match in re.finditer(r'--user-data-dir=(?:"([^"]+)"|([^\s]+))', cmd, flags=re.I):
+        raw_path = (match.group(1) or match.group(2) or "").strip()
+        if not raw_path:
+            continue
+        actual = os.path.normcase(os.path.normpath(raw_path.rstrip("\\/")))
+        if actual == expected:
+            return True
+    return False
+
+
+def _cleanup_orphaned_profile_browsers(profile_dir: Path, exclude_pids: Optional[set[int]] = None) -> int:
+    """Terminates ONLY orphaned browser processes locked onto our isolated .wallpaper_profile directory."""
+    if os.name != "nt":
+        return 0
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap == INVALID_HANDLE_VALUE or not snap:
+        return 0
+    killed = 0
+    profile_str = str(profile_dir)
+    skip = exclude_pids or set()
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            return 0
+        while True:
+            pid = int(entry.th32ProcessID)
+            exe_name = (entry.szExeFile or "").lower()
+            if pid not in skip and exe_name in _ALLOWED_BROWSER_EXES:
+                cmd = _get_process_command_line(pid)
+                if _command_matches_profile_dir(cmd, profile_str):
+                    hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+                    if hproc:
+                        try:
+                            if kernel32.TerminateProcess(hproc, 0):
+                                killed += 1
+                        finally:
+                            kernel32.CloseHandle(hproc)
+            if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                break
+    except Exception:
+        pass
+    finally:
+        kernel32.CloseHandle(snap)
+    return killed
 
 
 def _find_desktop_layer() -> tuple[int, int]:
@@ -807,11 +900,14 @@ class WindowsWallpaperHost:
         if wallpaper_mode:
             with self._lock:
                 self.detach()
+                profile_path = DATA_DIR / ".wallpaper_profile"
+                if _cleanup_orphaned_profile_browsers(profile_path) > 0:
+                    time.sleep(0.15)
                 existing_hwnds = _list_browser_hwnds()
                 _enable_dpi_awareness()
                 layout = get_monitor_layout()
                 w, h = layout["width"], layout["height"]
-                profile_dir = str(DATA_DIR / ".wallpaper_profile")
+                profile_dir = str(profile_path)
                 args = [
                     exe,
                     f"--app={url}",
@@ -1057,6 +1153,7 @@ class WindowsWallpaperHost:
                     self._proc.terminate()
                 except Exception:
                     pass
+            _cleanup_orphaned_profile_browsers(DATA_DIR / ".wallpaper_profile")
             self._proc = None
             self.attached_hwnd = 0
             self.is_attached = False

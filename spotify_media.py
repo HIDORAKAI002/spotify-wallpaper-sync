@@ -42,7 +42,7 @@ except Exception:
 
 
 MANAGER_TIMEOUT_SEC = 1.2
-MANAGER_BACKOFF_MAX = 60.0
+MANAGER_BACKOFF_MAX = 12.0
 
 
 def _safe_float(val, default: float = 0.0) -> float:
@@ -568,19 +568,33 @@ class SpotifyMediaTracker:
             if current is not None and not has_current_in_list:
                 candidates.append((current, cur_app, cur_playing, True))
 
-            chosen = next((session for session, app, playing, _ in candidates if playing and "spotify" in app), None)
-            if chosen is None:
-                chosen = next((session for session, _, playing, is_cur in candidates if playing and is_cur), None)
-            if chosen is None:
-                chosen = next((session for session, _, playing, _ in candidates if playing), None)
-            if chosen is None:
-                chosen = next((session for session, app, _, _ in candidates if "spotify" in app), None)
-            if chosen is None and current is not None:
-                chosen = next((session for session, _, _, is_cur in candidates if is_cur), None)
-            if chosen is None and candidates:
-                chosen = candidates[0][0]
+            ordered_candidates = []
+            seen_ids = set()
 
-            if chosen is None:
+            def _push_cand(cand):
+                if cand is not None and id(cand) not in seen_ids:
+                    seen_ids.add(id(cand))
+                    ordered_candidates.append(cand)
+
+            for session, app, playing, _ in candidates:
+                if playing and "spotify" in app:
+                    _push_cand(session)
+            for session, _, playing, is_cur in candidates:
+                if playing and is_cur:
+                    _push_cand(session)
+            for session, _, playing, _ in candidates:
+                if playing:
+                    _push_cand(session)
+            for session, app, _, _ in candidates:
+                if "spotify" in app:
+                    _push_cand(session)
+            for session, _, _, is_cur in candidates:
+                if is_cur:
+                    _push_cand(session)
+            for session, _, _, _ in candidates:
+                _push_cand(session)
+
+            if not ordered_candidates:
                 fb_snap = await self._poll_fallback_sources(None)
                 if fb_snap is not None and fb_snap.get("is_playing"):
                     self._empty_since = None
@@ -597,11 +611,30 @@ class SpotifyMediaTracker:
                     return fb_snap
                 self._clear_active_track()
                 return self.snapshot()
+
+            chosen = None
+            props = None
+            pb = None
+            tl = None
+            last_cand_err = None
+            for cand_session in ordered_candidates:
+                try:
+                    c_props = await _await_winrt_op(cand_session.try_get_media_properties_async(), 1.0)
+                    c_pb = cand_session.get_playback_info()
+                    c_tl = cand_session.get_timeline_properties()
+                    chosen, props, pb, tl = cand_session, c_props, c_pb, c_tl
+                    break
+                except Exception as exc:
+                    last_cand_err = exc
+                    continue
+
+            if chosen is None:
+                if last_cand_err is not None:
+                    raise last_cand_err
+                raise RuntimeError("No readable GSMTC session available")
+
             self._empty_polls = 0
             self._empty_since = None
-
-            props = await _await_winrt_op(chosen.try_get_media_properties_async(), 1.0)
-            pb = chosen.get_playback_info()
             self._session = chosen
             controls = getattr(pb, "controls", None)
             self._playback_controls = {

@@ -42,6 +42,33 @@ class WallpaperHostSafetyTests(unittest.TestCase):
             host._terminate_pid_if_browser(99999, allowed_pids={11111, 22222})
         open_proc.assert_not_called()
 
+    def test_command_matches_profile_dir_only_matches_exact_wallpaper_profile(self):
+        target = r"C:\Users\josep\AppData\Local\SpotifyWallpaperSync\.wallpaper_profile"
+        self.assertTrue(
+            host._command_matches_profile_dir(
+                f'"C:\\Edge\\msedge.exe" --app=http://127.0.0.1:8787?wallpaper=1 --user-data-dir={target} --no-first-run',
+                target,
+            )
+        )
+        self.assertTrue(
+            host._command_matches_profile_dir(
+                f'"C:\\Edge\\msedge.exe" --user-data-dir="{target}"',
+                target,
+            )
+        )
+        self.assertFalse(
+            host._command_matches_profile_dir(
+                r'"C:\Google\Chrome\Application\chrome.exe" --user-data-dir="C:\Users\josep\AppData\Local\Google\Chrome\User Data"',
+                target,
+            )
+        )
+        self.assertFalse(
+            host._command_matches_profile_dir(
+                f'"C:\\Edge\\msedge.exe" --user-data-dir={target}_other',
+                target,
+            )
+        )
+
     def test_desktop_mouse_bridge_dpi_scaled_primary_hitboxes(self):
         bridge = host.DesktopMouseBridge()
         layout = {
