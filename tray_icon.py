@@ -35,6 +35,7 @@ class WallpaperTray:
         on_set_theme: Optional[Callable[[str], None]] = None,
         on_set_effect: Optional[Callable[[str], None]] = None,
         on_update: Optional[Callable[[], None]] = None,
+        on_strip_toggle: Optional[Callable[[], None]] = None,
     ):
         self._on_preview = on_preview
         self._on_wallpaper = on_wallpaper
@@ -44,10 +45,29 @@ class WallpaperTray:
         self._on_set_theme = on_set_theme
         self._on_set_effect = on_set_effect
         self._on_update = on_update
+        self._on_strip_toggle = on_strip_toggle
         self._update_version = ""
         self._update_available = False
+        self._strip_enabled = False
+        self._strip_connected = False
+        self._strip_name = ""
         self._icon: Optional["pystray.Icon"] = None
         self._thread: Optional[threading.Thread] = None
+
+    def set_strip_status(self, enabled: bool, connected: bool, name: str = ""):
+        changed = (
+            self._strip_enabled != bool(enabled)
+            or self._strip_connected != bool(connected)
+            or self._strip_name != (name or "")
+        )
+        self._strip_enabled = bool(enabled)
+        self._strip_connected = bool(connected)
+        self._strip_name = name or ""
+        if changed and self._icon is not None:
+            try:
+                self._icon.update_menu()
+            except Exception:
+                pass
 
     def set_update_info(self, latest_version: str, available: bool):
         changed = (self._update_version != (latest_version or "")) or (self._update_available != bool(available))
@@ -82,6 +102,15 @@ class WallpaperTray:
             pystray.MenuItem("Visual Effect", effect_menu),
             pystray.MenuItem("Set as Live Wallpaper", lambda _i, _m: self._run_async(self._on_wallpaper)),
             pystray.MenuItem("Detach & Restore Desktop", lambda _i, _m: self._run_async(self._on_detach)),
+            pystray.MenuItem(
+                lambda _item: (
+                    f"RGB Strip: Syncing ({self._strip_name})"
+                    if self._strip_enabled and self._strip_connected and self._strip_name
+                    else ("RGB Strip: Waiting for Device" if self._strip_enabled else "RGB Strip: Off")
+                ),
+                lambda _i, _m: self._run_async(lambda: self._on_strip_toggle and self._on_strip_toggle()),
+                checked=lambda _item: self._strip_enabled,
+            ),
             pystray.MenuItem(
                 lambda _item: f"Update to v{self._update_version}" if self._update_version else "Update Available",
                 lambda _i, _m: self._run_async(lambda: self._on_update and self._on_update()),

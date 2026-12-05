@@ -24,6 +24,10 @@ from wallpaper_host import (
 )
 from tray_icon import WallpaperTray
 from updater import APP_VERSION, check_latest_release, default_update_state, launch_self_update
+try:
+    from plugins.strip_sync import StripSyncPlugin
+except Exception:
+    StripSyncPlugin = None
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if getattr(sys, "frozen", False):
@@ -130,6 +134,14 @@ class WallpaperSyncServer:
         self._last_near_island: bool = False
         self._settings_lock = threading.Lock()
         self._shutdown_started: bool = False
+        self.strip_light = (
+            StripSyncPlugin(
+                state_provider=self._strip_state_snapshot,
+                on_change=self._on_strip_status_change,
+            )
+            if StripSyncPlugin is not None
+            else None
+        )
         self._load_settings()
 
     def _load_settings(self):
@@ -170,6 +182,8 @@ class WallpaperSyncServer:
                     self.exclusive_wallpaper_mode = bool(data["exclusive_wallpaper_mode"])
                 if "run_on_startup" in data:
                     self.run_on_startup = bool(data["run_on_startup"])
+                if self.strip_light is not None and isinstance(data.get("strip_light"), dict):
+                    self.strip_light.load_config(data["strip_light"])
             except Exception:
                 pass
 
@@ -192,6 +206,7 @@ class WallpaperSyncServer:
                         "auto_pause_fullscreen": self.auto_pause_fullscreen,
                         "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
                         "run_on_startup": self.run_on_startup,
+                        "strip_light": self.strip_light.export_config() if self.strip_light else {},
                     }, indent=2),
                     encoding="utf-8",
                 )
@@ -254,7 +269,47 @@ class WallpaperSyncServer:
             "exclusive_wallpaper_mode": self.exclusive_wallpaper_mode,
             "update": self.update_info,
             "audio": self.audio.snapshot(),
+            "strip_light": self.strip_light.status_dict() if self.strip_light else {"available": False},
         }
+
+    def _strip_state_snapshot(self) -> dict:
+        audio = self.audio.snapshot()
+        if self.demo_mode:
+            pos = (time.monotonic() - self.demo_start_ts) % 32.0
+            pal_rgb = DEMO_PALETTE["rgb"]
+            is_playing = True
+        else:
+            snap = self.media.snapshot()
+            pos = snap.get("position_sec") or 0.0
+            is_playing = bool(snap.get("is_playing"))
+            pal_rgb = (snap.get("palette") or {}).get("rgb") or [255, 255, 255]
+        theme_rgb = [255, 255, 255] if self.theme == "monochrome" else pal_rgb
+        return {
+            "edge": self.visual_options.get("edge", "off"),
+            "song_time": pos,
+            "palette_rgb": theme_rgb,
+            "energy": audio.get("energy", 0.0),
+            "beat_strength": audio.get("beat_strength", 0.0),
+            "is_playing": is_playing,
+            "paused_for_fullscreen": self.paused_for_fullscreen,
+        }
+
+    def _on_strip_status_change(self):
+        st_dict = self.strip_light.status_dict() if self.strip_light else {}
+        if self._tray_ref is not None:
+            self._tray_ref.set_strip_status(
+                bool(st_dict.get("enabled")),
+                bool(st_dict.get("connected")),
+                str(st_dict.get("name") or ""),
+            )
+        loop = self._loop
+        if loop and not loop.is_closed() and self.ws_clients:
+            try:
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(self.broadcast({"type": "tick", "data": self._active_payload()}))
+                )
+            except RuntimeError:
+                pass
 
     async def media_and_telemetry_loop(self):
         last_media_poll = 0.0
@@ -562,6 +617,24 @@ async def ws_handler(req):
                     None, launch_self_update, app_state.update_info
                 )
                 await ws.send_str(json.dumps({"type": "update_started", "data": res}))
+            elif act == "strip_scan" and app_state.strip_light is not None:
+                app_state.strip_light.trigger_scan()
+            elif act == "strip_connect" and app_state.strip_light is not None:
+                app_state.strip_light.trigger_connect(
+                    address=str(data.get("address") or ""),
+                    name=str(data.get("name") or ""),
+                    protocol=str(data.get("protocol") or ""),
+                )
+                app_state._save_settings()
+            elif act == "strip_disconnect" and app_state.strip_light is not None:
+                await app_state.strip_light.disconnect_strip()
+                app_state._save_settings()
+            elif act == "strip_set_enabled" and app_state.strip_light is not None:
+                await app_state.strip_light.set_enabled(bool(data.get("enabled", False)))
+                app_state._save_settings()
+            elif act == "strip_set_color_order" and app_state.strip_light is not None:
+                app_state.strip_light.set_color_order(str(data.get("color_order") or "RGB"))
+                app_state._save_settings()
     finally:
         app_state.ws_clients.discard(ws)
     return ws
@@ -595,6 +668,41 @@ async def api_detach(_req):
 
 async def api_state(_req):
     return web.json_response(app_state._active_payload())
+
+
+async def api_strip_status(_req):
+    return web.json_response(app_state.strip_light.status_dict() if app_state.strip_light else {"available": False})
+
+
+async def api_strip_scan(_req):
+    if app_state.strip_light is None:
+        return web.json_response({"ok": False, "error": "Strip plugin unavailable"}, status=501)
+    app_state.strip_light.trigger_scan()
+    return web.json_response({"ok": True, "strip_light": app_state.strip_light.status_dict()})
+
+
+async def api_strip_connect(req):
+    if app_state.strip_light is None:
+        return web.json_response({"ok": False, "error": "Strip plugin unavailable"}, status=501)
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    app_state.strip_light.trigger_connect(
+        address=str(body.get("address") or ""),
+        name=str(body.get("name") or ""),
+        protocol=str(body.get("protocol") or ""),
+    )
+    app_state._save_settings()
+    return web.json_response({"ok": True, "strip_light": app_state.strip_light.status_dict()})
+
+
+async def api_strip_disconnect(_req):
+    if app_state.strip_light is None:
+        return web.json_response({"ok": False, "error": "Strip plugin unavailable"}, status=501)
+    await app_state.strip_light.disconnect_strip()
+    app_state._save_settings()
+    return web.json_response({"ok": True, "strip_light": app_state.strip_light.status_dict()})
 
 
 async def api_thumbnail(_req):
@@ -661,6 +769,8 @@ async def on_startup(app):
     if st.run_on_startup:
         await st._loop.run_in_executor(None, set_run_on_startup, True)
     st.audio.start()
+    if st.strip_light is not None:
+        st.strip_light.start()
     app["loop_task"] = asyncio.create_task(st.media_and_telemetry_loop())
 
     def _quit_all():
@@ -705,8 +815,18 @@ async def on_startup(app):
         on_set_theme=_tray_set_theme,
         on_set_effect=_tray_set_effect,
         on_update=lambda: launch_self_update(st.update_info),
+        on_strip_toggle=lambda: _schedule_loop(
+            lambda: (
+                st.strip_light.set_enabled(not st.strip_light.enabled)
+                if st.strip_light is not None
+                else asyncio.sleep(0)
+            )
+        ),
     )
     st._tray_ref = tray
+    if st.strip_light is not None:
+        sdict = st.strip_light.status_dict()
+        tray.set_strip_status(bool(sdict.get("enabled")), bool(sdict.get("connected")), str(sdict.get("name") or ""))
     tray.start()
     app["tray"] = tray
 
@@ -746,6 +866,8 @@ async def on_shutdown(app):
         except asyncio.CancelledError:
             pass
     st.audio.stop()
+    if st.strip_light is not None:
+        await st.strip_light.shutdown()
     await st.media.shutdown()
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, st.host.detach)
@@ -768,6 +890,10 @@ def create_app():
     app.router.add_post("/api/update/check", api_update_check)
     app.router.add_post("/api/update/apply", api_update_apply)
     app.router.add_post("/api/shutdown", api_shutdown)
+    app.router.add_get("/api/strip/status", api_strip_status)
+    app.router.add_post("/api/strip/scan", api_strip_scan)
+    app.router.add_post("/api/strip/connect", api_strip_connect)
+    app.router.add_post("/api/strip/disconnect", api_strip_disconnect)
     app.router.add_static("/static", STATIC_DIR)
     return app
 

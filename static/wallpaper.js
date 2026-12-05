@@ -1756,6 +1756,9 @@ function connectWS() {
         autoPauseFullscreen = d.auto_pause_fullscreen;
         if ($("sdAutoPause")) $("sdAutoPause").checked = autoPauseFullscreen;
       }
+      if (d.strip_light) {
+        syncStripUI(d.strip_light);
+      }
       pausedForFullscreen = !!d.paused_for_fullscreen;
       if (!pausedForFullscreen && rafId === null) {
         rafId = requestAnimationFrame(render);
@@ -2265,6 +2268,143 @@ if ($("sdAutoPause")) {
     lastThemeSetAt = performance.now();
     sendWS({ action: "set_auto_pause", enabled: autoPauseFullscreen });
     showToast(autoPauseFullscreen ? "Fullscreen auto-pause ON" : "Fullscreen auto-pause OFF");
+  };
+}
+
+let stripState = { available: false, enabled: false, connected: false, connecting: false, scanning: false, address: "", name: "", protocol: "melk_oa", color_order: "RGB", last_rgb: [0, 0, 0], devices: [], error: null };
+let lastStripUiSig = "";
+const STRIP_ORDERS = ["RGB", "GRB", "BRG", "RBG", "GBR", "BGR"];
+
+function syncStripUI(sl) {
+  if (!sl) return;
+  stripState = sl;
+  const sig = JSON.stringify(sl);
+  if (sig === lastStripUiSig) return;
+  lastStripUiSig = sig;
+
+  const avail = sl.available !== false;
+  if ($("sdStripEnable")) {
+    $("sdStripEnable").checked = !!sl.enabled;
+    $("sdStripEnable").disabled = !avail;
+  }
+  const statusText = $("sdStripStatusText");
+  const dot = $("sdStripDot");
+  if (statusText && dot) {
+    if (!avail) {
+      statusText.textContent = "BLE unavailable";
+      dot.style.background = "rgba(255, 90, 90, 0.7)";
+      dot.style.boxShadow = "none";
+    } else if (sl.scanning) {
+      statusText.textContent = "Scanning BLE...";
+      dot.style.background = "#fbbf24";
+      dot.style.boxShadow = "0 0 8px rgba(251, 191, 36, 0.65)";
+    } else if (sl.connecting) {
+      statusText.textContent = `Connecting ${sl.name || "..."}`;
+      dot.style.background = "#60a5fa";
+      dot.style.boxShadow = "0 0 8px rgba(96, 165, 250, 0.65)";
+    } else if (sl.connected) {
+      statusText.textContent = sl.name || "Connected";
+      const [sr, sg, sb] = sl.last_rgb || [255, 255, 255];
+      const liveCss = (sr + sg + sb > 12) ? `rgb(${sr}, ${sg}, ${sb})` : "#4ade80";
+      dot.style.background = liveCss;
+      dot.style.boxShadow = `0 0 9px ${liveCss}`;
+    } else if (sl.error) {
+      statusText.textContent = "Retry / Scan";
+      dot.style.background = "rgba(255, 110, 110, 0.85)";
+      dot.style.boxShadow = "none";
+    } else if (sl.address) {
+      statusText.textContent = `${sl.name || sl.address} (Idle)`;
+      dot.style.background = "rgba(255, 255, 255, 0.35)";
+      dot.style.boxShadow = "none";
+    } else {
+      statusText.textContent = "Not paired";
+      dot.style.background = "rgba(255, 255, 255, 0.28)";
+      dot.style.boxShadow = "none";
+    }
+  }
+  if ($("sdStripScanBtn")) {
+    $("sdStripScanBtn").disabled = !avail || !!sl.scanning;
+    $("sdStripScanBtn").textContent = sl.scanning ? "Scanning..." : "Scan BLE";
+  }
+  if ($("sdStripToggleBtn")) {
+    const canAct = avail && (sl.connected || !!sl.address) && !sl.connecting;
+    $("sdStripToggleBtn").disabled = !canAct;
+    $("sdStripToggleBtn").textContent = sl.connected ? "Disconnect" : (sl.connecting ? "Connecting..." : "Connect");
+    $("sdStripToggleBtn").classList.toggle("active", !!sl.connected);
+  }
+  if ($("sdStripOrderBtn")) {
+    $("sdStripOrderBtn").textContent = `${sl.color_order || "RGB"} ↻`;
+  }
+  const listEl = $("sdStripList");
+  if (listEl) {
+    const devs = Array.isArray(sl.devices) ? sl.devices : [];
+    listEl.hidden = devs.length === 0;
+    const devSig = devs.map(d => `${d.address}|${d.name}|${d.rssi}`).join(";");
+    if (listEl.dataset.sig !== devSig) {
+      listEl.dataset.sig = devSig;
+      listEl.replaceChildren();
+      devs.slice(0, 6).forEach(dev => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sd-choice sd-strip-dev";
+        if (sl.address && sl.address === dev.address) btn.classList.add("active");
+        const labelSpan = document.createElement("span");
+        labelSpan.textContent = `${dev.likely_led ? "★ " : ""}${dev.name || dev.address}`;
+        const protoSpan = document.createElement("span");
+        protoSpan.style.opacity = "0.6";
+        protoSpan.textContent = dev.suggested_protocol || "ble";
+        btn.appendChild(labelSpan);
+        btn.appendChild(protoSpan);
+        btn.onclick = () => {
+          sendWS({
+            action: "strip_connect",
+            address: dev.address,
+            name: dev.name,
+            protocol: dev.suggested_protocol || "melk_oa",
+          });
+          showToast(`Connecting to ${dev.name || dev.address}...`);
+        };
+        listEl.appendChild(btn);
+      });
+    }
+  }
+}
+
+if ($("sdStripEnable")) {
+  $("sdStripEnable").onchange = (e) => {
+    const next = !!e.target.checked;
+    sendWS({ action: "strip_set_enabled", enabled: next });
+    if (next && !stripState.address) {
+      sendWS({ action: "strip_scan" });
+      showToast("Scanning for Bluetooth RGB strip...");
+    } else {
+      showToast(next ? "RGB Strip Sync ON" : "RGB Strip Sync OFF");
+    }
+  };
+}
+if ($("sdStripScanBtn")) {
+  $("sdStripScanBtn").onclick = () => {
+    sendWS({ action: "strip_scan" });
+    showToast("Scanning Bluetooth LE LED strips...");
+  };
+}
+if ($("sdStripToggleBtn")) {
+  $("sdStripToggleBtn").onclick = () => {
+    if (stripState.connected) {
+      sendWS({ action: "strip_disconnect" });
+      showToast("Disconnecting RGB strip...");
+    } else if (stripState.address) {
+      sendWS({ action: "strip_connect", address: stripState.address, name: stripState.name, protocol: stripState.protocol });
+      showToast(`Connecting to ${stripState.name || stripState.address}...`);
+    }
+  };
+}
+if ($("sdStripOrderBtn")) {
+  $("sdStripOrderBtn").onclick = () => {
+    const cur = stripState.color_order || "RGB";
+    const next = STRIP_ORDERS[(STRIP_ORDERS.indexOf(cur) + 1) % STRIP_ORDERS.length];
+    sendWS({ action: "strip_set_color_order", color_order: next });
+    showToast(`Strip wiring: ${next}`);
   };
 }
 

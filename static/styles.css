@@ -673,6 +673,11 @@ body.android-host .control-dock { bottom: 68px; }
 .sd-version-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #a7a8b3; }
 .sd-link-btn { border: 0; background: transparent; color: var(--theme-accent, #fff); font: 600 11px var(--font-ui); cursor: pointer; padding: 2px 4px; opacity: 0.9; }
 .sd-link-btn:hover { opacity: 1; text-decoration: underline; }
+.sd-strip-status { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: #c4c5cf; max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-strip-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.28); flex-shrink: 0; transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.sd-strip-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 112px; overflow-y: auto; scrollbar-width: thin; }
+.sd-strip-list[hidden] { display: none; }
+.sd-strip-dev { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: 11px; min-height: 30px; }
 .dock-btn:focus-visible, .sd-choice:focus-visible, .sd-tab:focus-visible, .sd-cycle:focus-visible, .sd-close:focus-visible, .ascii-arrow-btn:focus-visible, .sd-link-btn:focus-visible, .sd-range:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (max-width: 650px) {
   .control-dock { left: 12px; right: 12px; bottom: 12px; flex-wrap: wrap; justify-content: center; border-radius: 16px; }

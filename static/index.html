@@ -111,6 +111,7 @@
       <div class="sd-label">Visual options</div>
       <div class="sd-option" id="screenLayoutOption"><span id="label-screen_layout">Screen layout</span><button type="button" class="sd-cycle" data-visual-option="screen_layout" aria-labelledby="label-screen_layout value-screen_layout"><span id="value-screen_layout"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-edge">Edge lighting</span><button type="button" class="sd-cycle" data-visual-option="edge" aria-labelledby="label-edge value-edge"><span id="value-edge"></span><span aria-hidden="true"> ↻</span></button></div>
+      <label class="sd-toggle win-only" id="sdStripDisplayRow" style="margin: 2px 0 4px;"><input type="checkbox" id="sdStripEnable" /> Sync RGB strip light</label>
       <div class="sd-option"><span id="label-art">Album artwork</span><button type="button" class="sd-cycle" data-visual-option="art" aria-labelledby="label-art value-art"><span id="value-art"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-text_animation">Text animation</span><button type="button" class="sd-cycle" data-visual-option="text_animation" aria-labelledby="label-text_animation value-text_animation"><span id="value-text_animation"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-emoji">Lyric emoji</span><button type="button" class="sd-cycle" data-visual-option="emoji" aria-labelledby="label-emoji value-emoji"><span id="value-emoji"></span><span aria-hidden="true"> ↻</span></button></div>
@@ -192,6 +193,22 @@
         <input type="checkbox" id="sdExclusive" />
         <span>Exclusive mode (stop other wallpapers)</span>
       </label>
+    </div>
+
+    <div class="sd-section win-only" data-settings-section="system" id="sdStripSection">
+      <div class="sd-label-row">
+        <span class="sd-label">RGB Strip Light</span>
+        <span class="sd-strip-status" id="sdStripStatus"><span class="sd-strip-dot" id="sdStripDot"></span><span id="sdStripStatusText">Off</span></span>
+      </div>
+      <div class="sd-row">
+        <button type="button" class="sd-choice" id="sdStripScanBtn">Scan BLE</button>
+        <button type="button" class="sd-choice" id="sdStripToggleBtn">Connect</button>
+      </div>
+      <div class="sd-strip-list" id="sdStripList" hidden></div>
+      <div class="sd-option" id="sdStripOrderRow" style="margin-top: 6px;">
+        <span>LED wiring</span>
+        <button type="button" class="sd-cycle" id="sdStripOrderBtn">RGB ↻</button>
+      </div>
     </div>
 
     <div class="sd-section sd-actions" data-settings-section="system">
