@@ -72,6 +72,7 @@ let albumCoverCanvas = null;
 let albumCoverTrackId = "";
 let albumCoverLoading = "";
 let albumCoverFailedAt = 0;
+let albumCoverLoadedAt = 0;
 let lastFramePerf = performance.now();
 let lastClockKey = "";
 let lastUiSig = "";
@@ -82,6 +83,7 @@ let cachedWashGrad = null;
 let cachedEdgeKey = "";
 let cachedEdgeGrads = null;
 const domNpEq = $("npEq");
+const domNpProgress = $("npProgress");
 const domAsciiHud = $("asciiHud");
 const domAsciiClock = $("asciiClock");
 
@@ -92,23 +94,29 @@ function loadAlbumCover(tid) {
   const img = new Image();
   img.onload = () => {
     if (albumCoverLoading !== tid) return;
+    const iw = img.naturalWidth || img.width || 0;
+    const ih = img.naturalHeight || img.height || 0;
+    if (iw <= 0 || ih <= 0) {
+      albumCoverLoading = "";
+      albumCoverFailedAt = performance.now();
+      return;
+    }
     const off = document.createElement("canvas");
-    off.width = 480;
-    off.height = 480;
+    off.width = 960;
+    off.height = 960;
     const octx = off.getContext("2d");
-    const iw = img.naturalWidth || img.width || 480;
-    const ih = img.naturalHeight || img.height || 480;
     const side = Math.min(iw, ih);
     const sx = (iw - side) * 0.5;
     const sy = (ih - side) * 0.5;
-    octx.filter = "blur(14px) saturate(1.15)";
-    octx.drawImage(img, sx, sy, side, side, -24, -24, 528, 528);
+    octx.filter = "blur(22px) saturate(1.18)";
+    octx.drawImage(img, sx, sy, side, side, -48, -48, 1056, 1056);
     octx.filter = "none";
-    octx.fillStyle = "rgba(6, 6, 10, 0.56)";
-    octx.fillRect(0, 0, 480, 480);
+    octx.fillStyle = "rgba(6, 6, 10, 0.52)";
+    octx.fillRect(0, 0, 960, 960);
     albumArt = img;
     albumCoverCanvas = off;
     albumCoverTrackId = tid;
+    albumCoverLoadedAt = performance.now();
     albumCoverLoading = "";
     albumCoverFailedAt = 0;
     const npCover = $("npCover");
@@ -130,12 +138,17 @@ let anchorPos = 0;
 let anchorWall = performance.now() / 1000;
 
 // --- Pure Minimal Entities (ZERO particles, ZERO arcs) ---
-let activeNodes = [];     // { id, text, x, y, pivotX, pivotY, arriveAt, expireAt }
-let shootingStars = [];   // { x0, y0, x1, y1, startAt, arriveAt }
-let pulseRings = [];      // { x, y, startAt, maxR }
+const MAX_CONCURRENT_WORDS = 8;
+let activeNodes = [];     // { id, text, x, y, nx, ny, pivotX, pivotY, arriveAt, wordEnd, expireAt, evictAt, emojiSide }
+let shootingStars = [];   // { x0, y0, x1, y1, nx0, ny0, nx1, ny1, arcBend, startAt, arriveAt }
+let pulseRings = [];      // { x, y, nx, ny, startAt, maxR }
 let scheduledIds = new Set();
 const ASCII_CHARS = [".", ":", "·", "∶", "✦", "+", "*"];
 let lastPivot = { x: W * 0.5, y: H * 0.45 };
+let prevPrevPivot = { x: W * 0.35, y: H * 0.38 };
+let lastSector = -1;
+let prevSector = -1;
+let trajectorySeq = 0;
 let lastArriveAt = -1;
 let hasLastPivot = false;
 let lastTrackId = "";
@@ -152,7 +165,7 @@ function showToast(msg) {
 function getFontSize(viewW = W, viewH = H) {
   const ref = Math.min(viewW, viewH * 1.65);
   return displayMode === "word"
-    ? Math.max(38, Math.min(86, Math.round(ref * 0.048)))
+    ? Math.max(38, Math.min(82, Math.round(ref * 0.045)))
     : Math.max(22, Math.min(44, Math.round(ref * 0.025)));
 }
 
@@ -160,36 +173,62 @@ function pivotOffsetY(viewW = W, viewH = H) {
   return Math.round(getFontSize(viewW, viewH) * 0.68);
 }
 
-function pickCleanPosition(prevX, prevY) {
-  const marginX = Math.max(150, W * 0.11);
-  const marginY = Math.max(95, H * 0.10);
-  const maxX = Math.max(marginX, W - marginX);
-  const maxY = Math.max(marginY, H - Math.max(110, H * 0.13));
-  const minSpread = 280;
-  const maxSpread = Math.min(820, Math.max(W, H) * 0.62);
+function _gridSector(nx, ny) {
+  const col = Math.min(2, Math.max(0, Math.floor(nx * 3)));
+  const row = Math.min(1, Math.max(0, Math.floor(ny * 2)));
+  return row * 3 + col;
+}
 
-  let best = { x: W * 0.5, y: H * 0.48 };
+function pickCleanPosition(prevX, prevY) {
+  const marginX = Math.max(170, W * 0.13);
+  const marginY = Math.max(130, H * 0.16);
+  const maxX = Math.max(marginX + 20, W - marginX);
+  const maxY = Math.max(marginY + 20, H - Math.max(135, H * 0.16));
+  const minSpread = Math.min(260, Math.min(W, H) * 0.25);
+  const maxSpread = Math.min(920, Math.max(W, H) * 0.66);
+
+  const prevDx = prevX - prevPrevPivot.x;
+  const prevDy = prevY - prevPrevPivot.y;
+  const prevLen = Math.hypot(prevDx, prevDy);
+
+  let best = { x: W * 0.5, y: H * 0.48, sector: 1 };
   let bestScore = -1e9;
 
-  for (let attempt = 0; attempt < 36; attempt++) {
-    const x = marginX + Math.random() * Math.max(0, maxX - marginX);
-    const y = marginY + Math.random() * Math.max(0, maxY - marginY);
+  for (let attempt = 0; attempt < 52; attempt++) {
+    const x = marginX + Math.random() * Math.max(1, maxX - marginX);
+    const y = marginY + Math.random() * Math.max(1, maxY - marginY);
+    const nx = x / Math.max(1, W);
+    const ny = y / Math.max(1, H);
+    const sector = _gridSector(nx, ny);
 
     const distPrev = Math.hypot(x - prevX, y - prevY);
-    let score = 0;
-    if (distPrev >= minSpread && distPrev <= maxSpread) score += 150;
-    else score -= Math.abs(distPrev - (minSpread + maxSpread) * 0.5) * 0.35;
+    let score = Math.random() * 26;
+    if (distPrev >= minSpread && distPrev <= maxSpread) score += 160;
+    else score -= Math.abs(distPrev - (minSpread + maxSpread) * 0.5) * 0.42;
 
+    // Prevent bouncing X -> Y -> X between two sectors or reversing vector 180deg
+    if (sector === lastSector) score -= 180;
+    if (sector === prevSector) score -= 240;
+    if (prevLen > 40 && distPrev > 40) {
+      const cosAngle = ((x - prevX) * prevDx + (y - prevY) * prevDy) / (distPrev * prevLen);
+      if (cosAngle < -0.55) score -= (-cosAngle) * 260;
+    }
+
+    // Repel strongly from the 8 active words so none overlap
     for (const n of activeNodes) {
+      if (n.evictAt !== null && n.evictAt !== undefined) continue;
       const d = Math.hypot(x - n.x, y - n.y);
-      if (d < 210) score -= (210 - d) * 3.8;
+      if (d < 245) score -= (245 - d) * 4.5;
     }
 
     if (score > bestScore) {
       bestScore = score;
-      best = { x, y };
+      best = { x, y, sector };
     }
   }
+  prevSector = lastSector;
+  lastSector = best.sector;
+  prevPrevPivot = { x: prevX, y: prevY };
   return { x: best.x, y: best.y, nx: best.x / Math.max(1, W), ny: best.y / Math.max(1, H) };
 }
 
@@ -211,7 +250,10 @@ function resetVisualTimeline() {
   hasLastPivot = false;
   lastArriveAt = -1;
   lastClockPos = 0;
+  lastSector = -1;
+  prevSector = -1;
   lastPivot = { x: W * 0.5, y: H * 0.45, nx: 0.5, ny: 0.45 };
+  prevPrevPivot = { x: W * 0.35, y: H * 0.38 };
 }
 
 function scheduleUpcomingLyrics(songTime) {
@@ -252,6 +294,8 @@ function scheduleUpcomingLyrics(songTime) {
 
       const prevNx = lastPivot.nx !== undefined ? lastPivot.nx : lastPivot.x / Math.max(1, W);
       const prevNy = lastPivot.ny !== undefined ? lastPivot.ny : lastPivot.y / Math.max(1, H);
+      trajectorySeq++;
+      const arcBend = (trajectorySeq % 2 === 0 ? 1 : -1) * (0.14 + (trajectorySeq % 3) * 0.05);
       if (hasLastPivot) {
         shootingStars.push({
           x0: lastPivot.x,
@@ -262,6 +306,7 @@ function scheduleUpcomingLyrics(songTime) {
           ny0: prevNy,
           nx1: pos.nx,
           ny1: pos.ny,
+          arcBend,
           startAt,
           arriveAt,
         });
@@ -272,7 +317,7 @@ function scheduleUpcomingLyrics(songTime) {
         nx: pos.nx,
         ny: pos.ny,
         startAt: arriveAt,
-        maxR: (75 + (audioState.beat_strength || 0) * 55) * starScale,
+        maxR: (95 + (audioState.beat_strength || 0) * 65) * starScale,
       });
 
       activeNodes.push({
@@ -286,8 +331,19 @@ function scheduleUpcomingLyrics(songTime) {
         pivotY,
         arriveAt,
         wordEnd: item.end,
-        expireAt: Math.max(item.end + 1.35, arriveAt + 1.85),
+        expireAt: Math.max(item.end + 8.5, arriveAt + 9.0),
+        evictAt: null,
+        emojiSide: (trajectorySeq % 2 === 0) ? "left" : "right",
       });
+
+      // Enforce strictly up to MAX_CONCURRENT_WORDS (8) visible: 9th evicts 1st smoothly
+      const liveNodes = activeNodes.filter(n => n.evictAt === null);
+      if (liveNodes.length > MAX_CONCURRENT_WORDS) {
+        const overflow = liveNodes.length - MAX_CONCURRENT_WORDS;
+        for (let k = 0; k < overflow; k++) {
+          liveNodes[k].evictAt = Math.max(songTime, arriveAt - 0.02);
+        }
+      }
 
       lastPivot = { x: pivotX, y: pivotY, nx: pos.nx, ny: pos.ny };
       lastArriveAt = arriveAt;
@@ -296,13 +352,25 @@ function scheduleUpcomingLyrics(songTime) {
   }
 }
 
-// Speed-ramp easing for crisp word settle; smooth cubic glide for shooting star
+// Speed-ramp easing for crisp word settle; smooth cubic/back glide for entrances
 function easeOutExpo(t) {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
 }
 
 function easeOutCubic(t) {
   return t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
+}
+
+function easeOutBack(t) {
+  const c1 = 1.45;
+  const c3 = c1 + 1;
+  const u = Math.max(0, Math.min(1, t)) - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+}
+
+function quadPoint(p0, pc, p1, t) {
+  const u = 1 - t;
+  return u * u * p0 + 2 * u * t * pc + t * t * p1;
 }
 
 // Pure tiny 4-point star at the head of the straight shooting star (zero shadowBlur for locked 60 FPS)
@@ -562,6 +630,28 @@ function lyricViews() {
   return [primaryView()];
 }
 
+function _makeChatBubble(idx, lineText, isReply, enterAnim) {
+  const bubble = document.createElement("div");
+  bubble.className = isReply ? "lyric-chat__message lyric-chat__message--reply" : "lyric-chat__message";
+  if (enterAnim) bubble.classList.add("lyric-chat__message--enter");
+  const emoji = visualOptions.emoji === "off" ? "" : emojiForText(lineText);
+  if (emoji) {
+    const em = document.createElement("span");
+    em.textContent = emoji;
+    if (visualOptions.emoji === "mono") em.style.filter = "grayscale(1)";
+    if (idx % 2 === 0) {
+      bubble.appendChild(em);
+      bubble.appendChild(document.createTextNode(" " + lineText));
+    } else {
+      bubble.appendChild(document.createTextNode(lineText + " "));
+      bubble.appendChild(em);
+    }
+  } else {
+    bubble.textContent = lineText;
+  }
+  return bubble;
+}
+
 function updateLyricChat(songTime) {
   const chat = $("lyricChat");
   chat.hidden = displayMode !== "chat";
@@ -573,30 +663,67 @@ function updateLyricChat(songTime) {
   const signature = `${lyricsTrackId}:${current}:${visualOptions.screen_layout}:${visualOptions.emoji}:${W}:${H}:${views.length}`;
   if (signature === chatSignature) return;
   chatSignature = signature;
-  chat.replaceChildren();
-  for (const view of views) {
-    const column = document.createElement("div");
-    column.className = "lyric-chat__column";
-    column.style.cssText = `left:${view.x + view.width * 0.15}px;top:${view.y + view.height * 0.12}px;width:${view.width * 0.7}px;height:${view.height * 0.7}px`;
-    for (let i = Math.max(0, current - 5); i <= current; i++) {
-      const bubble = document.createElement("div");
-      bubble.className = i % 2 ? "lyric-chat__message lyric-chat__message--reply" : "lyric-chat__message";
-      const lineText = lines[i].text;
-      const emoji = visualOptions.emoji === "off" ? "" : emojiForText(lineText);
-      if (emoji) {
-        const txt = document.createTextNode(lineText + " ");
-        const em = document.createElement("span");
-        em.textContent = emoji;
-        if (visualOptions.emoji === "mono") em.style.filter = "grayscale(1)";
-        bubble.appendChild(txt);
-        bubble.appendChild(em);
-      } else {
-        bubble.textContent = lineText;
-      }
-      column.appendChild(bubble);
+
+  // Preserve & FLIP-animate existing columns/bubbles so text glides upward smoothly
+  const startIdx = Math.max(0, current - 5);
+  const viewReset = chat.children.length !== views.length;
+  if (viewReset) chat.replaceChildren();
+
+  views.forEach((view, vIdx) => {
+    let column = chat.children[vIdx];
+    if (!column) {
+      column = document.createElement("div");
+      column.className = "lyric-chat__column";
+      chat.appendChild(column);
     }
-    chat.appendChild(column);
-  }
+    column.style.cssText = `left:${view.x + view.width * 0.14}px;top:${view.y + view.height * 0.12}px;width:${view.width * 0.72}px;height:${view.height * 0.72}px`;
+
+    const existingByKey = new Map();
+    const oldTops = new Map();
+    for (const el of Array.from(column.children)) {
+      const key = el.dataset.msgKey;
+      if (key) {
+        existingByKey.set(key, el);
+        oldTops.set(key, el.getBoundingClientRect().top);
+      }
+    }
+
+    const wantedKeys = new Set();
+    for (let i = startIdx; i <= current; i++) {
+      wantedKeys.add(`${lyricsTrackId}:${i}`);
+    }
+    for (const [key, el] of existingByKey.entries()) {
+      if (!wantedKeys.has(key)) el.remove();
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (let i = startIdx; i <= current; i++) {
+      const key = `${lyricsTrackId}:${i}`;
+      let bubble = existingByKey.get(key);
+      if (!bubble) {
+        bubble = _makeChatBubble(i, lines[i].text, i % 2 === 1, true);
+        bubble.dataset.msgKey = key;
+      }
+      fragment.appendChild(bubble);
+    }
+    column.appendChild(fragment);
+
+    // Invert & Play (FLIP) vertical offset on existing bubbles
+    for (const el of Array.from(column.children)) {
+      const key = el.dataset.msgKey;
+      const oldTop = oldTops.get(key);
+      if (oldTop === undefined) continue;
+      const newTop = el.getBoundingClientRect().top;
+      const deltaY = oldTop - newTop;
+      if (Math.abs(deltaY) > 1) {
+        el.style.transition = "none";
+        el.style.transform = `translateY(${deltaY}px)`;
+        void el.offsetHeight;
+        el.style.transition = "";
+        el.style.transform = "";
+      }
+    }
+  });
 }
 
 // --- 60 FPS Render Loop ---
@@ -616,20 +743,27 @@ function render() {
   const theme = getThemeColors();
   const [cr, cg, cb] = theme.rgb;
 
-  // 1. Theme Background
+  // 1. Theme Background + smooth cover fade-in
+  const nowPerf = performance.now();
+  const coverFade = albumCoverLoadedAt > 0
+    ? easeOutCubic(Math.min(1, Math.max(0, (nowPerf - albumCoverLoadedAt) / 550)))
+    : 1;
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, W, H);
   if (theme.useCover && albumCoverCanvas && albumCoverTrackId === (trackState.track_id || "")) {
     const scale = Math.max(W / albumCoverCanvas.width, H / albumCoverCanvas.height);
     const dw = albumCoverCanvas.width * scale;
     const dh = albumCoverCanvas.height * scale;
+    ctx.save();
+    ctx.globalAlpha = coverFade;
     ctx.drawImage(albumCoverCanvas, (W - dw) * 0.5, (H - dh) * 0.5, dw, dh);
+    ctx.restore();
   } else if (theme.useBgWash || theme.useCover) {
     const washKey = `${W}x${H}:${cr},${cg},${cb}`;
     if (washKey !== cachedWashKey || !cachedWashGrad) {
       cachedWashKey = washKey;
       const g = ctx.createRadialGradient(W * 0.5, H * 0.48, 0, W * 0.5, H * 0.48, Math.max(W, H) * 0.65);
-      g.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.20)`);
+      g.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0.22)`);
       g.addColorStop(1, "rgba(0, 0, 0, 0)");
       cachedWashGrad = g;
     }
@@ -645,6 +779,7 @@ function render() {
       ctx.save();
       ctx.beginPath(); ctx.rect(view.x, view.y, view.width, view.height); ctx.clip();
       ctx.translate(view.x, view.y);
+      ctx.globalAlpha = coverFade;
       const fit = Math.max(view.width / albumArt.naturalWidth, view.height / albumArt.naturalHeight);
       const zoom = visualOptions.art === "zoom" && !reducedMotion.matches
         ? 1.04 + 0.18 * (0.5 - 0.5 * Math.cos(songTime * 0.251))
@@ -656,21 +791,30 @@ function render() {
       const x = (view.width - width) * panX;
       const y = (view.height - height) * panY;
       ctx.drawImage(albumArt, x, y, width, height);
-      ctx.fillStyle = "rgba(0,0,0,.54)";
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(0,0,0,.52)";
       ctx.fillRect(0, 0, view.width, view.height);
       ctx.restore();
     }
   }
   drawEdgeLighting(songTime, theme.rgb);
 
-  const nowPerf = performance.now();
   const dtScale = Math.min(0.05, Math.max(0.001, (nowPerf - lastFramePerf) / 1000)) * 60;
   lastFramePerf = nowPerf;
 
-  const trailLifeSec = 1.35 * (0.7 + 0.3 * starScale);
+  const exitDurationSec = 0.48;
+  const trailLifeSec = 3.8 * (0.75 + 0.25 * starScale);
   shootingStars = shootingStars.filter(st => songTime - st.arriveAt <= trailLifeSec);
-  pulseRings = pulseRings.filter(pr => songTime - pr.startAt <= 0.9);
-  activeNodes = activeNodes.filter(node => songTime < node.expireAt);
+  if (shootingStars.length > MAX_CONCURRENT_WORDS + 3) {
+    shootingStars = shootingStars.slice(-(MAX_CONCURRENT_WORDS + 3));
+  }
+  pulseRings = pulseRings.filter(pr => songTime - pr.startAt <= 1.75);
+  activeNodes = activeNodes.filter(node => {
+    if (node.evictAt !== null && node.evictAt !== undefined) {
+      return songTime < node.evictAt + exitDurationSec;
+    }
+    return songTime < node.expireAt;
+  });
 
   if (visualOptions.camera && !reducedMotion.matches && displayMode !== "chat") {
     const target = [...activeNodes].reverse().find(node => node.arriveAt <= songTime && node.wordEnd > songTime);
@@ -733,7 +877,7 @@ function render() {
     ctx.translate(-vw / 2, -vh / 2);
   }
 
-  // 2. Visual Effect Layer (Shooting Star / Constellation / Beat Pulse / Minimal Drift)
+  // 2. Visual Effect Layer (Curved Shooting Star / Constellation / Beat Pulse / Minimal Drift)
   for (let i = shootingStars.length - 1; i >= 0; i--) {
     const st = shootingStars[i];
     const dur = Math.max(0.06, st.arriveAt - st.startAt);
@@ -746,83 +890,125 @@ function render() {
     const sy0 = (st.ny0 !== undefined ? st.ny0 : st.y0 / Math.max(1, H)) * vh - pOff;
     const sx1 = (st.nx1 !== undefined ? st.nx1 : st.x1 / Math.max(1, W)) * vw;
     const sy1 = (st.ny1 !== undefined ? st.ny1 : st.y1 / Math.max(1, H)) * vh - pOff;
+    const dx = sx1 - sx0;
+    const dy = sy1 - sy0;
+    const bend = st.arcBend || 0;
+    const cpx = (sx0 + sx1) * 0.5 - dy * bend;
+    const cpy = (sy0 + sy1) * 0.5 + dx * bend;
 
     if (activeEffect === "shooting_star") {
       if (p <= 1.0) {
         const headP = easeOutCubic(Math.max(0, Math.min(1, p)));
-        const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.42;
-        const hx = sx0 + (sx1 - sx0) * headP;
-        const hy = sy0 + (sy1 - sy0) * headP;
-        const tx = sx0 + (sx1 - sx0) * tailP;
-        const ty = sy0 + (sy1 - sy0) * tailP;
+        const tailP = easeOutCubic(Math.max(0, Math.min(1, p - 0.28))) * 0.36;
+        const hx = quadPoint(sx0, cpx, sx1, headP);
+        const hy = quadPoint(sy0, cpy, sy1, headP);
+        const tx = quadPoint(sx0, cpx, sx1, tailP);
+        const ty = quadPoint(sy0, cpy, sy1, tailP);
 
         ctx.save();
         ctx.lineCap = "round";
         const grad = ctx.createLinearGradient(tx, ty, hx, hy);
         grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
+        grad.addColorStop(0.6, `rgba(${cr}, ${cg}, ${cb}, 0.52)`);
         grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0.96)`);
 
+        const drawArcSeg = (steps) => {
+          ctx.beginPath();
+          for (let s = 0; s <= steps; s++) {
+            const tp = tailP + (headP - tailP) * (s / steps);
+            const ax = quadPoint(sx0, cpx, sx1, tp);
+            const ay = quadPoint(sy0, cpy, sy1, tp);
+            if (s === 0) ctx.moveTo(ax, ay);
+            else ctx.lineTo(ax, ay);
+          }
+          ctx.stroke();
+        };
+
         ctx.strokeStyle = grad;
-        ctx.globalAlpha = 0.22;
-        ctx.lineWidth = 3.8 * starScale;
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(hx, hy);
-        ctx.stroke();
+        ctx.globalAlpha = 0.24;
+        ctx.lineWidth = 4.2 * starScale;
+        drawArcSeg(10);
 
         ctx.globalAlpha = 1.0;
-        ctx.lineWidth = 1.5 * starScale;
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(hx, hy);
-        ctx.stroke();
+        ctx.lineWidth = 1.6 * starScale;
+        drawArcSeg(10);
         ctx.restore();
 
-        drawStarPoint(hx, hy, 5.4 * starScale, 1.0, theme.rgb);
+        drawStarPoint(hx, hy, 5.6 * starScale, 1.0, theme.rgb);
       } else {
-        const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.65);
-        const shrink = 0.42 + (1 - decay) * 0.54;
-        const tx = sx0 + (sx1 - sx0) * shrink;
-        const ty = sy0 + (sy1 - sy0) * shrink;
+        const decay = Math.pow(Math.max(0, 1 - afterSec / trailLifeSec), 1.35);
+        const shrink = 0.36 + (1 - decay) * 0.58;
+        const tx = quadPoint(sx0, cpx, sx1, shrink);
+        const ty = quadPoint(sy0, cpy, sy1, shrink);
 
         ctx.save();
         ctx.lineCap = "round";
         const grad = ctx.createLinearGradient(tx, ty, sx1, sy1);
         grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-        grad.addColorStop(0.65, `rgba(${cr}, ${cg}, ${cb}, ${(0.52 * decay).toFixed(4)})`);
-        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${(0.96 * decay).toFixed(4)})`);
+        grad.addColorStop(0.6, `rgba(${cr}, ${cg}, ${cb}, ${(0.48 * decay).toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${(0.92 * decay).toFixed(4)})`);
 
         ctx.strokeStyle = grad;
-        ctx.lineWidth = (1.1 + 0.4 * decay) * starScale;
+        ctx.lineWidth = (1.1 + 0.5 * decay) * starScale;
         ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(sx1, sy1);
+        for (let s = 0; s <= 10; s++) {
+          const tp = shrink + (1 - shrink) * (s / 10);
+          const ax = quadPoint(sx0, cpx, sx1, tp);
+          const ay = quadPoint(sy0, cpy, sy1, tp);
+          if (s === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
         ctx.stroke();
         ctx.restore();
 
-        if (afterSec < 0.22) {
-          drawStarPoint(sx1, sy1, 5.0 * starScale * (1 - afterSec / 0.22), 0.9 * (1 - afterSec / 0.22), theme.rgb);
+        if (afterSec < 0.36) {
+          const glowDecay = 1 - afterSec / 0.36;
+          drawStarPoint(sx1, sy1, 5.2 * starScale * glowDecay, 0.9 * glowDecay, theme.rgb);
         }
       }
     } else if (activeEffect === "constellation") {
       const prog = Math.min(1, p);
-      const decay = p <= 1.0 ? 1 : Math.pow(Math.max(0, 1 - afterSec / (trailLifeSec * 1.35)), 1.4);
+      const decay = p <= 1.0 ? 1 : Math.pow(Math.max(0, 1 - afterSec / (trailLifeSec * 1.2)), 1.25);
       const hx = sx0 + (sx1 - sx0) * easeOutCubic(prog);
       const hy = sy0 + (sy1 - sy0) * easeOutCubic(prog);
       ctx.save();
-      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.24 * decay})`;
-      ctx.lineWidth = 1.0 * starScale;
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.34 * decay).toFixed(4)})`;
+      ctx.lineWidth = 1.2 * starScale;
       ctx.beginPath();
       ctx.moveTo(sx0, sy0);
       ctx.lineTo(hx, hy);
       ctx.stroke();
-      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.75 * decay})`;
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.85 * decay).toFixed(4)})`;
       ctx.beginPath();
-      ctx.arc(hx, hy, 2.4 * starScale, 0, Math.PI * 2);
+      ctx.arc(hx, hy, 2.8 * starScale, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+  }
+
+  // Persistent Constellation web across currently visible words (up to 8 nodes)
+  if (activeEffect === "constellation" && activeNodes.length >= 2) {
+    ctx.save();
+    for (let i = 1; i < activeNodes.length; i++) {
+      const a = activeNodes[i - 1];
+      const b = activeNodes[i];
+      if (songTime < b.arriveAt - 0.04) continue;
+      const ax = (a.nx !== undefined ? a.nx : a.x / Math.max(1, W)) * vw;
+      const ay = (a.ny !== undefined ? a.ny : a.y / Math.max(1, H)) * vh - pOff;
+      const bx = (b.nx !== undefined ? b.nx : b.x / Math.max(1, W)) * vw;
+      const by = (b.ny !== undefined ? b.ny : b.y / Math.max(1, H)) * vh - pOff;
+      const evA = a.evictAt ? Math.max(0, 1 - (songTime - a.evictAt) / exitDurationSec) : 1;
+      const evB = b.evictAt ? Math.max(0, 1 - (songTime - b.evictAt) / exitDurationSec) : 1;
+      const lineAlpha = Math.min(evA, evB) * 0.24;
+      if (lineAlpha <= 0.01) continue;
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${lineAlpha.toFixed(4)})`;
+      ctx.lineWidth = 1.1 * starScale;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
 
@@ -831,7 +1017,7 @@ function render() {
     ctx.save();
     ctx.font = `500 ${Math.round(13 * Math.max(0.8, starScale))}px "Cascadia Mono", Consolas, monospace`;
     ctx.textAlign = "center";
-    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${0.08 + (audioState.highs || 0) * 0.14})`;
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(0.10 + (audioState.highs || 0) * 0.16).toFixed(4)})`;
     for (const dr of asciiDrops) {
       ctx.fillText(dr.ch, (dr.x / Math.max(1, W)) * vw, (dr.y / Math.max(1, H)) * vh);
     }
@@ -843,17 +1029,24 @@ function render() {
     const pr = pulseRings[i];
     const age = songTime - pr.startAt;
     if (age >= 0 && activeEffect === "beat_pulse") {
-      const t = age / 0.9;
-      const r = 14 + pr.maxR * easeOutCubic(t);
-      const a = (1 - t) * 0.42;
+      const t = Math.min(1, age / 1.75);
+      const r = 14 + pr.maxR * 1.25 * easeOutCubic(t);
+      const a = Math.pow(Math.max(0, 1 - t), 1.3) * 0.45;
       const prx = (pr.nx !== undefined ? pr.nx : pr.x / Math.max(1, W)) * vw;
       const pry = (pr.ny !== undefined ? pr.ny : pr.y / Math.max(1, H)) * vh;
       ctx.save();
-      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${a})`;
-      ctx.lineWidth = 1.4 * starScale;
+      ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${a.toFixed(4)})`;
+      ctx.lineWidth = 1.5 * starScale;
       ctx.beginPath();
       ctx.arc(prx, pry, r, 0, Math.PI * 2);
       ctx.stroke();
+      if (t > 0.15) {
+        const innerT = (t - 0.15) / 0.85;
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${((1 - innerT) * 0.25).toFixed(4)})`;
+        ctx.beginPath();
+        ctx.arc(prx, pry, 8 + pr.maxR * 0.72 * easeOutCubic(innerT), 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -876,24 +1069,47 @@ function render() {
     ctx.restore();
   }
 
-  // 3. Smooth Fade-In & Fade-Out Editorial Typography
+  // 3. Smooth Entrance & 8-Word FIFO Dissolve Editorial Typography + Inline Emojis
   const beatBreath = theme.useGlow ? (audioState.beat_strength || 0) * 0.035 : 0;
   for (let i = activeNodes.length - 1; i >= 0; i--) {
     const n = activeNodes[i];
-    if (songTime < n.arriveAt - 0.04) continue;
+    if (songTime < n.arriveAt - 0.06) continue;
 
-    const age = Math.max(0, songTime - (n.arriveAt - 0.04));
+    const age = Math.max(0, songTime - (n.arriveAt - 0.06));
     const rem = n.expireAt - songTime;
 
-    const fadeIn = easeOutCubic(Math.min(1, age / 0.18));
-    const fadeOut = Math.pow(Math.max(0, Math.min(1, rem / 0.75)), 1.4);
-    const alpha = Math.max(0, Math.min(1, fadeIn * fadeOut));
+    const enterP = Math.min(1, age / 0.46);
+    const fadeIn = easeOutCubic(enterP);
+    const evictFade = (n.evictAt !== null && n.evictAt !== undefined)
+      ? Math.pow(Math.max(0, 1 - Math.max(0, songTime - n.evictAt) / exitDurationSec), 1.4)
+      : 1;
+    const naturalFade = Math.pow(Math.max(0, Math.min(1, rem / 1.2)), 1.35);
+    const alpha = Math.max(0, Math.min(1, fadeIn * naturalFade * evictFade));
+    if (alpha <= 0.008) continue;
+
     const isCurrent = displayMode === "word" && songTime < n.wordEnd;
     const isActiveLine = displayMode === "line" && songTime < n.wordEnd + 0.25;
-    const animationScale = visualOptions.text_animation === "pop" && !reducedMotion.matches ? 0.7 + 0.3 * easeOutCubic(Math.min(1, age / 0.3)) : 0.92 + 0.08 * fadeIn;
-    const scale = (animationScale + beatBreath) * (isCurrent ? 1.3 : 1);
-    const driftY = activeEffect === "minimal_drift" ? -age * 14 : 0;
-    const offsetY = (1 - fadeIn) * (visualOptions.text_animation === "slide" && !reducedMotion.matches ? 32 : 8) + driftY;
+    let animationScale = 0.94 + 0.06 * fadeIn;
+    if (!reducedMotion.matches) {
+      if (visualOptions.text_animation === "pop") {
+        animationScale = 0.62 + 0.38 * easeOutBack(enterP);
+      } else if (visualOptions.text_animation === "slide") {
+        animationScale = 0.96 + 0.04 * fadeIn;
+      }
+    }
+    const exitScale = (n.evictAt !== null && n.evictAt !== undefined)
+      ? 0.92 + 0.08 * evictFade
+      : 1;
+    const scale = (animationScale + beatBreath) * (isCurrent ? 1.22 : 1) * exitScale;
+
+    const slideDist = visualOptions.text_animation === "slide" && !reducedMotion.matches ? 36 : 12;
+    const enterY = (1 - easeOutExpo(enterP)) * slideDist;
+    const exitY = (n.evictAt !== null && n.evictAt !== undefined) ? (1 - evictFade) * -12 : 0;
+    const floatY = activeEffect === "minimal_drift"
+      ? -age * 7
+      : (reducedMotion.matches ? 0 : Math.sin(age * 2.1 + i * 0.9) * 2.5);
+    const offsetY = enterY + exitY + floatY;
+
     const nx = (n.nx !== undefined ? n.nx : n.x / Math.max(1, W)) * vw;
     const ny = (n.ny !== undefined ? n.ny : n.y / Math.max(1, H)) * vh;
     const px = nx;
@@ -906,20 +1122,35 @@ function render() {
     ctx.font = getCanvasFont(fontSize);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    if (theme.useGlow) {
-      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.18})`;
-      ctx.fillText(n.text, 0, 1.5);
-    }
-    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
-    ctx.fillText(n.text, 0, 0);
+
     const emoji = visualOptions.emoji === "off" ? "" : emojiForText(n.text);
-    const showEmoji = emoji && (isCurrent || isActiveLine || (displayMode === "word" && age < 1.15 && alpha > 0.25));
-    const sprite = showEmoji ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
+    const sprite = emoji ? getEmojiSprite(emoji, visualOptions.emoji === "mono") : null;
+    let textX = 0;
+    let emojiX = 0;
+    let esize = 0;
     if (sprite) {
-      const esize = Math.round(fontSize * 0.72);
-      const ey = -fontSize * 0.95 - (reducedMotion.matches ? 0 : Math.sin(age * 3) * 4);
+      const textW = ctx.measureText(n.text).width;
+      esize = Math.round(fontSize * 0.68);
+      const gap = Math.round(fontSize * 0.24);
+      const totalW = textW + gap + esize;
+      if (n.emojiSide === "left") {
+        emojiX = -totalW * 0.5 + esize * 0.5;
+        textX = emojiX + esize * 0.5 + gap + textW * 0.5;
+      } else {
+        textX = -totalW * 0.5 + textW * 0.5;
+        emojiX = textX + textW * 0.5 + gap + esize * 0.5;
+      }
+    }
+
+    if (theme.useGlow) {
+      ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${(alpha * 0.18).toFixed(4)})`;
+      ctx.fillText(n.text, textX, 1.5);
+    }
+    ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha.toFixed(4)})`;
+    ctx.fillText(n.text, textX, 0);
+    if (sprite) {
       ctx.globalAlpha = alpha;
-      ctx.drawImage(sprite, -esize * 0.5, ey - esize * 0.5, esize, esize);
+      ctx.drawImage(sprite, emojiX - esize * 0.5, -esize * 0.5, esize, esize);
     }
     ctx.restore();
   }
@@ -950,12 +1181,17 @@ function render() {
     ctx.restore();
   }
 
-  // Mini EQ bars in Now Playing badge + ASCII Clock & Telemetry HUD
+  // Mini EQ bars + playback progress bar in Now Playing badge
   if (domNpEq && domNpEq.children.length === 3) {
     const eqBars = domNpEq.children;
     eqBars[0].style.height = `${Math.max(4, Math.round(4 + audioState.bass * 10))}px`;
     eqBars[1].style.height = `${Math.max(4, Math.round(4 + audioState.mids * 10))}px`;
     eqBars[2].style.height = `${Math.max(4, Math.round(4 + audioState.highs * 10))}px`;
+  }
+  if (domNpProgress) {
+    const dur = trackState.duration_sec || 0;
+    const pct = dur > 0 ? Math.max(0, Math.min(100, (songTime / dur) * 100)) : 0;
+    domNpProgress.style.width = `${pct.toFixed(1)}%`;
   }
 
   fpsSamples++;

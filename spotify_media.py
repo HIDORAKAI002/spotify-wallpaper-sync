@@ -7,6 +7,7 @@ import inspect
 import io
 import math
 import re
+import threading
 import time
 from typing import Optional
 import aiohttp
@@ -90,6 +91,27 @@ DEFAULT_PALETTE = {
 def _hsl_to_hex(h: float, s: float, l: float) -> str:
     r, g, b = colorsys.hls_to_rgb(h % 1.0, max(0.0, min(1.0, l)), max(0.0, min(1.0, s)))
     return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
+
+
+_IMG_VERIFY_LOCK = threading.Lock()
+
+
+def _inspect_thumbnail_bytes(raw_bytes: bytes) -> tuple[bool, int, int]:
+    """Returns (is_complete, width, height) strictly rejecting truncated WinRT streams."""
+    if not HAS_PIL or not raw_bytes:
+        return (bool(raw_bytes), 0, 0)
+    with _IMG_VERIFY_LOCK:
+        prev_trunc = bool(getattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True))
+        try:
+            ImageFile.LOAD_TRUNCATED_IMAGES = False
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                img.load()
+                w, h = img.size
+            return (True, int(w), int(h))
+        except Exception:
+            return (False, 0, 0)
+        finally:
+            ImageFile.LOAD_TRUNCATED_IMAGES = prev_trunc
 
 
 def _extract_palette_from_bytes(raw_bytes: bytes) -> dict:
@@ -722,34 +744,60 @@ class SpotifyMediaTracker:
 
     async def _update_palette_bg(self, tid: str, props):
         try:
+            loop = asyncio.get_running_loop()
             res = await self._read_thumbnail_palette(props)
-            if res is None and tid == self.track_id and self.title:
+            pal = None
+            raw_art = None
+            need_hd = False
+
+            if res is not None:
+                pal, raw_gsmtc = res
+                complete, w, h = await loop.run_in_executor(None, _inspect_thumbnail_bytes, raw_gsmtc)
+                if complete and max(w, h) >= 480:
+                    raw_art = raw_gsmtc
+                else:
+                    # Low-res or truncated GSMTC thumbnail: upgrade via HD 1200x1200 iTunes art.
+                    need_hd = True
+                    if complete:
+                        raw_art = raw_gsmtc
+            else:
+                need_hd = True
+
+            if need_hd and tid == self.track_id and self.title:
                 cached = self._fallback_meta_cache.get(tid)
                 if cached and cached.get("artwork_bytes"):
-                    res = (cached.get("palette") or dict(DEFAULT_PALETTE), cached["artwork_bytes"])
+                    hd_bytes = cached["artwork_bytes"]
+                    hd_complete, _, _ = await loop.run_in_executor(None, _inspect_thumbnail_bytes, hd_bytes)
+                    if hd_complete:
+                        raw_art = hd_bytes
+                        pal = cached.get("palette") or pal or await loop.run_in_executor(None, _extract_palette_from_bytes, hd_bytes)
                 else:
                     meta = await _fetch_cleaned_itunes_metadata(self.title, self.artist)
                     if meta and meta.get("artwork_bytes"):
-                        raw_art = meta["artwork_bytes"]
-                        loop = asyncio.get_running_loop()
-                        pal = await loop.run_in_executor(None, _extract_palette_from_bytes, raw_art)
-                        self._fallback_meta_cache[tid] = {
-                            "album": meta.get("album") or "",
-                            "duration_sec": _safe_float(meta.get("duration_sec"), 0.0),
-                            "artwork_bytes": raw_art,
-                            "palette": pal,
-                        }
-                        self._fallback_meta_cache.move_to_end(tid)
-                        while len(self._fallback_meta_cache) > 32:
-                            self._fallback_meta_cache.popitem(last=False)
-                        res = (pal, raw_art)
-            if res is not None and tid == self.track_id:
-                pal, raw = res
+                        hd_bytes = meta["artwork_bytes"]
+                        hd_complete, _, _ = await loop.run_in_executor(None, _inspect_thumbnail_bytes, hd_bytes)
+                        if hd_complete:
+                            hd_pal = await loop.run_in_executor(None, _extract_palette_from_bytes, hd_bytes)
+                            self._fallback_meta_cache[tid] = {
+                                "album": meta.get("album") or "",
+                                "duration_sec": _safe_float(meta.get("duration_sec"), 0.0),
+                                "artwork_bytes": hd_bytes,
+                                "palette": hd_pal,
+                            }
+                            self._fallback_meta_cache.move_to_end(tid)
+                            while len(self._fallback_meta_cache) > 32:
+                                self._fallback_meta_cache.popitem(last=False)
+                            raw_art = hd_bytes
+                            pal = hd_pal
+
+            if pal is not None and raw_art is not None and tid == self.track_id:
                 self.palette = pal
-                self.thumbnail_bytes = raw
+                self.thumbnail_bytes = raw_art
                 self.thumbnail_track_id = tid
                 self._palette_track_id = tid
             elif tid == self.track_id:
+                if pal is not None:
+                    self.palette = pal
                 self._palette_retry_at = time.monotonic() + 8.0
         except asyncio.CancelledError:
             pass
@@ -760,31 +808,41 @@ class SpotifyMediaTracker:
         if not props or not getattr(props, "thumbnail", None) or DataReader is None:
             return None
         stream = None
-        reader = None
         try:
             stream = await _await_winrt_op(props.thumbnail.open_read_async(), 2.0)
             size = int(getattr(stream, "size", 0) or 0)
             if size <= 0 or size > 8_000_000:
                 return None
-            reader = DataReader(stream.get_input_stream_at(0))
-            loaded = await _await_winrt_op(reader.load_async(size), 2.0)
-            if not loaded or loaded <= 0:
+            chunks = bytearray()
+            while len(chunks) < size:
+                remaining = size - len(chunks)
+                reader = DataReader(stream.get_input_stream_at(len(chunks)))
+                try:
+                    loaded = await _await_winrt_op(reader.load_async(remaining), 2.0)
+                    if not loaded or loaded <= 0:
+                        break
+                    buf = bytearray(loaded)
+                    reader.read_bytes(buf)
+                    chunks.extend(buf)
+                finally:
+                    try:
+                        reader.close()
+                    except Exception:
+                        pass
+            if not chunks:
                 return None
-            buf = bytearray(loaded)
-            reader.read_bytes(buf)
-            raw = bytes(buf)
+            raw = bytes(chunks)
             loop = asyncio.get_running_loop()
             pal = await loop.run_in_executor(None, _extract_palette_from_bytes, raw)
             return (pal, raw)
         except Exception:
             return None
         finally:
-            for obj in (reader, stream):
-                if obj is not None:
-                    try:
-                        obj.close()
-                    except Exception:
-                        pass
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
 
     def snapshot(self) -> dict:
         return {

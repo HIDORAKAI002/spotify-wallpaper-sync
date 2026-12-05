@@ -440,7 +440,7 @@ async def fetch_itunes_track_metadata(title: str, artist: str) -> Optional[dict]
                 raw_art: Optional[bytes] = None
                 if art_url:
                     candidates = []
-                    for sz in ("600x600bb", "300x300bb"):
+                    for sz in ("1200x1200bb", "600x600bb", "300x300bb"):
                         scaled = re.sub(r"\d+x\d+bb", sz, art_url)
                         if scaled not in candidates:
                             candidates.append(scaled)
@@ -448,11 +448,17 @@ async def fetch_itunes_track_metadata(title: str, artist: str) -> Optional[dict]
                         candidates.append(art_url)
                     for cand_url in candidates:
                         try:
-                            async with session.get(cand_url, timeout=aiohttp.ClientTimeout(total=2.5)) as aresp:
+                            async with session.get(cand_url, timeout=aiohttp.ClientTimeout(total=5.0)) as aresp:
                                 if aresp.status == 200:
-                                    chunk = await aresp.content.read(8_000_001)
-                                    if 0 < len(chunk) <= 8_000_000:
-                                        raw_art = chunk
+                                    buf = bytearray()
+                                    too_large = False
+                                    async for piece in aresp.content.iter_chunked(65536):
+                                        buf.extend(piece)
+                                        if len(buf) > 8_000_000:
+                                            too_large = True
+                                            break
+                                    if not too_large and len(buf) > 0:
+                                        raw_art = bytes(buf)
                                         break
                         except Exception:
                             continue

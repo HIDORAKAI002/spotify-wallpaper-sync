@@ -154,4 +154,55 @@ class RecognitionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(pal['rgb'], [255, 255, 255])
         self.assertNotEqual(pal['accent'], '#ffffff')
 
+    def test_inspect_thumbnail_bytes_distinguishes_complete_vs_truncated(self):
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (600, 600), (220, 180, 40)).save(buf, format='JPEG')
+        full_jpg = buf.getvalue()
+        self.assertEqual(spotify_media._inspect_thumbnail_bytes(full_jpg), (True, 600, 600))
+        self.assertEqual(spotify_media._inspect_thumbnail_bytes(full_jpg[:-40]), (False, 0, 0))
+
+    async def test_chunked_winrt_stream_reads_complete_thumbnail_and_upgrades_small_art(self):
+        import io
+        from PIL import Image
+        small_buf = io.BytesIO()
+        Image.new('RGB', (120, 120), (40, 140, 220)).save(small_buf, format='JPEG')
+        small_bytes = small_buf.getvalue()
+        hd_buf = io.BytesIO()
+        Image.new('RGB', (1200, 1200), (255, 205, 50)).save(hd_buf, format='JPEG')
+        hd_bytes = hd_buf.getvalue()
+
+        # Simulate WinRT DataReader returning bytes in two separate chunks
+        class FakeReader:
+            def __init__(self, offset):
+                self._offset = offset
+                self._chunk = b""
+            async def load_async(self, count):
+                half = max(1, min(count, len(small_bytes) // 2 + 1))
+                self._chunk = small_bytes[self._offset:self._offset + half]
+                return len(self._chunk)
+            def read_bytes(self, out_buf):
+                out_buf[:] = self._chunk
+            def close(self): pass
+
+        class FakeStream:
+            size = len(small_bytes)
+            def get_input_stream_at(self, offset): return offset
+            def close(self): pass
+
+        class FakeThumb:
+            async def open_read_async(self): return FakeStream()
+
+        self.tracker.title = "Let Go"
+        self.tracker.artist = "Ark Patrol"
+        props = SimpleNamespace(thumbnail=FakeThumb())
+        with patch.object(spotify_media, "DataReader", FakeReader), \
+             patch.object(spotify_media, "_fetch_cleaned_itunes_metadata", AsyncMock(return_value={"artwork_bytes": hd_bytes, "album": "Single", "duration_sec": 200})):
+            res_pal_raw = await self.tracker._read_thumbnail_palette(props)
+            self.assertIsNotNone(res_pal_raw)
+            self.assertEqual(res_pal_raw[1], small_bytes)
+            await self.tracker._update_palette_bg(self.tracker.track_id, props)
+            self.assertEqual(self.tracker.thumbnail_bytes, hd_bytes)
+
 if __name__ == '__main__': unittest.main()
