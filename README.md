@@ -6,11 +6,16 @@
 
 <br/>
 
-[![Download v1.0.0](https://img.shields.io/badge/Download-SpotifyWallpaperSync.exe-1DB954?style=for-the-badge&logo=spotify&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
-[![Setup Guide](https://img.shields.io/badge/Guide-Every%20Feature-FF6B6B?style=for-the-badge)](GUIDE.md)
-[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%26%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0)
+[![Download v1.1.0](https://img.shields.io/badge/Download-SpotifyWallpaperSync.exe%20v1.1.0-1DB954?style=for-the-badge&logo=spotify&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.1.0)
+[![Plugins](https://img.shields.io/badge/Plugins-RGB%20Strip%20Sync-FF6B6B?style=for-the-badge)](plugins/README.md)
+[![Setup Guide](https://img.shields.io/badge/Guide-Every%20Feature-376BFF?style=for-the-badge)](GUIDE.md)
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%26%2011-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/latest)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-FFD43B?style=for-the-badge&logo=python&logoColor=306998)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=for-the-badge)](LICENSE)
+
+<br/>
+
+**[Overview](#-highlights)** · **[Quick Start](#-quick-start)** · **[🔌 Plugins (`plugins/`)](plugins/README.md)** · **[Setup Guide](GUIDE.md)** · **[Latest Release (v1.1.0)](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.1.0)**
 
 <br/>
 
@@ -24,14 +29,26 @@
 
 | Feature | What It Does |
 | :--- | :--- |
-| 🎯 **3-Layer Resilient Sync** | Reads active track, cover art & timestamps via Windows GSMTC with automatic CoreAudio + verified window-title fallback (`media_fallback.py`) and optional Chrome/Edge bridge extension (`Spotify`, `YouTube Music`, `Chrome/Edge`) |
-| 🌠 **5 Effects + Chat & GTA Mode** | Switch between **Shooting Star**, **Constellation**, **Beat Pulse**, **Minimal Drift**, and **ASCII Rain** (`Word` / `Phrase` / **Chat** modes + `GTA Switch` track transitions) |
+| 🎯 **Spotify-Only Locked Sync** | Locks cleanly onto **Spotify Desktop** and **Spotify Web (`open.spotify.com`)** via Windows GSMTC + CoreAudio per-app gating & optional [Spotify Web bridge](extensions/chrome-media-bridge/), ignoring anime sites, YouTube, and non-Spotify video audio |
+| 🌠 **9 Kinetic Text FX + Chat & GTA Mode** | **Fade**, **Pop**, **Slide**, **Curtain**, **Cylinder**, **Scramble**, **Skew Bounce**, **Optical Focus**, and **Converge** with 8-word FIFO dissolve, WAAPI-animated **Chat** bubbles, inline word emojis, and **Shooting Star / Constellation / Beat Pulse / Minimal Drift / ASCII Rain** |
+| 💡 **RGB Strip Light Plugin (`Plugins` Tab)** | Pairs Windows Bluetooth LE RGB strips (`MELK-OA`, `ELK-BLEDOM`, `Triones`, `MagicHome`) to mirror live Edge Lighting colors and Spotify audio volume |
 | 📱 **Windows 10/11 + Android** | Native Windows 10 & 11 (`Progman`/`WorkerW`) desktop embedding + Kotlin Android Live Wallpaper (`android/`) sharing the same 60 FPS Canvas renderer |
 | 🌬️ **Breath-Aware & Offset Memory** | Fetches synced LRC lyrics from [LRCLIB](https://lrclib.net/), pauses naturally on punctuation, and remembers per-track sync offsets |
 | 🎨 **Album-Art Color Themes** | Extracts dominant & vibrant colors from the playing song's cover art in real time |
-| 🎧 **Zero-Mic Audio Reactivity** | Captures system output via Windows WASAPI loopback for live EQ bars and beat-reactive glow |
-| ⌨️ **ASCII HUD & Command Palette** | Toggle minimal ASCII Clock, live `[mm:ss] [B/M/H] [60fps]` Telemetry HUD, keyboard shortcuts, and `/` or `Ctrl+K` command palette |
-| 🖱️ **Desktop, Tray & CLI** | Live settings drawer, System Tray Theme/Effect submenus, `--doctor` self-diagnostics, and `--status` / `--theme` / `--effect` CLI flags |
+| 🎧 **Spotify-Gated Loopback Audio** | Captures Windows WASAPI loopback FFT gated via CoreAudio to Spotify output for beat-reactive EQ bars, edge lighting & room LEDs |
+| ⌨️ **ASCII HUD & Command Palette** | Toggle minimal ASCII Clock, live `[mm:ss] [B/M/H] [60fps]` Telemetry HUD, `[A]`/`[T]`/`[E]`/`[M]`/`[C]` shortcuts, and `/` or `Ctrl+K` command palette |
+
+---
+
+## 🔌 Plugins
+
+Manage installed plugins directly from the **Plugins** tab inside the desktop wallpaper side panel, or browse [`plugins/`](plugins/README.md):
+
+### 1-Line Install: RGB Strip Light Sync *(Windows BLE)*
+```powershell
+irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/plugins/install-rgb-strip.ps1 | iex
+```
+Already installed via EXE/CLI? Run `spotifysync install-plugin rgb-strip`, then open **Wallpaper Settings → Plugins → Scan BLE**.
 
 ---
 
@@ -42,9 +59,9 @@ Switch everything on the fly without restarting:
 - 🖤 **Monochrome** — Pure `#000000` AMOLED black with crisp white typography and star trails
 - 🌈 **Album Colors** — Deepened album-art background, tinted UI badge, and vibrant cover-matched lyrics
 - ✨ **Black + Album Lyrics** — Pure `#000000` background with album-colored lyrics and beat-reactive glow
-- 🖼️ **Album Cover** — Softly blurred, dimmed live song album artwork directly behind your lyrics
+- 🖼️ **Album Cover** — Blurred, darkened HD song album artwork directly behind your lyrics
 
-Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **Star & Trail Size** (`0.5x – 2.5x`), **Word / Phrase Mode**, **Sync Offset** (`±100ms`), and **Demo Mode** from the desktop drawer or System Tray.
+Customize **Text Font** (`Cormorant`, `Playfair`, `Clean Sans`, `Mono`), **9 Text Animations**, **Edge Lighting** (`Album color` / `RGB`), **Lyric Emojis**, **Word / Phrase / Chat Mode**, **Sync Offset**, and **Demo Mode** from the side drawer or System Tray.
 
 ---
 
@@ -57,6 +74,7 @@ irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/i
 ```
 That downloads the latest EXE, adds shortcuts, and registers the **`spotifysync`** command in your terminal:
 - **Update anytime:** `spotifysync update` *(or `irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/installer/update.ps1 | iex`)*
+- **Install RGB Strip Plugin:** `spotifysync install-plugin rgb-strip`
 - **Diagnostics:** `spotifysync --doctor`
 - **Uninstall:** `spotifysync uninstall`
 
@@ -73,14 +91,14 @@ That downloads the latest EXE, adds shortcuts, and registers the **`spotifysync`
 
 ### Option 3: Standalone `.exe` *(No Python Required)*
 
-1. Download **`SpotifyWallpaperSync.exe`** from [**Releases (v1.0.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.0.0).
+1. Download **`SpotifyWallpaperSync.exe`** from [**Releases (v1.1.0)**](https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/tag/v1.1.0).
 2. Double-click `SpotifyWallpaperSync.exe` for the preview window, or launch directly behind your icons:
-   ```powershell
+   ```bat
    .\SpotifyWallpaperSync.exe --wallpaper
    ```
 3. Right-click the **System Tray icon** anytime for **Wallpaper Settings (Live)**, **Open Preview Window**, or **Quit & Restore Desktop**.
 
-See [**GUIDE.md**](GUIDE.md) for the complete walkthrough of every theme, visual effect, shortcut, and setting.
+See [**GUIDE.md**](GUIDE.md) and [**plugins/README.md**](plugins/README.md) for full details.
 
 ### Option 4: Run from Source
 
@@ -100,14 +118,15 @@ python server.py --wallpaper
 
 | Module | Responsibility |
 | :--- | :--- |
-| `server.py` | `aiohttp` HTTP + WebSocket server, `AppRunner` lifecycle, settings persistence, 120ms media polling |
-| `spotify_media.py` | WinRT GSMTC session tracker with non-blocking timeout/backoff, fallback bridge orchestration, async Pillow palette extraction |
-| `media_fallback.py` | Pure ctypes CoreAudio active-session meter, verified browser/player title parser, iTunes cover art fetcher & media key controls |
+| `server.py` | `aiohttp` HTTP + WebSocket server, `AppRunner` lifecycle, settings persistence, CoreAudio gating, dynamic plugin loading |
+| `plugins/strip_sync.py` | Modular BLE RGB strip driver (`MELK-OA`, `ELK-BLEDOM`, `Triones`, `MagicHome`) syncing live edge colors + volume |
+| `spotify_media.py` | WinRT GSMTC session tracker locked strictly to Spotify Desktop & Spotify Web with async Pillow palette + HD artwork upgrade |
+| `media_fallback.py` | Pure ctypes CoreAudio active-session meter, Spotify title parser, iTunes cover art fetcher & media key controls |
 | `lyrics_engine.py` | LRCLIB exact + fuzzy lyric fetcher, local JSON cache, punctuation-aware LRC parser |
-| `audio_analyzer.py` | Windows WASAPI loopback capture + NumPy FFT band energy & beat detection |
-| `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, verified browser host (`SWS::WallpaperLayer`), `DesktopMouseBridge` |
-| `tray_icon.py` | `pystray` Windows System Tray menu for live settings and clean desktop restore |
-| `static/` | 60 FPS HTML5 Canvas renderer (`wallpaper.js`), AMOLED UI & settings drawer (`index.html`, `styles.css`) |
+| `audio_analyzer.py` | Windows WASAPI loopback capture + NumPy FFT band energy & beat detection gated to Spotify audio |
+| `wallpaper_host.py` | Windows 10 & 11 24H2+ `Progman`/`WorkerW` attachment, orphan profile cleanup, verified browser host (`SWS::WallpaperLayer`), `DesktopMouseBridge` |
+| `tray_icon.py` | `pystray` Windows System Tray menu for live settings, RGB strip status toggle, and clean desktop restore |
+| `static/` | 60 FPS HTML5 Canvas renderer (`wallpaper.js`) with 9 kinetic text FX, WAAPI Chat bubbles, and 6-tab settings drawer |
 
 ### Build the `.exe`
 

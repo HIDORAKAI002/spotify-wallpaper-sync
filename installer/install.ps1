@@ -77,6 +77,12 @@ if /I "%~1"=="uninstall" (
     start "" powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-Location `$env:TEMP; & `"$env:LOCALAPPDATA\SpotifyWallpaperSync\Uninstall-SpotifyWallpaperSync.ps1`""
     exit /b 0
 )
+if /I "%~1"=="install-plugin" (
+    set "PLUG=%~2"
+    if "%PLUG%"=="" set "PLUG=rgb-strip"
+    "%LOCALAPPDATA%\SpotifyWallpaperSync\SpotifyWallpaperSync.exe" --install-plugin "%PLUG%"
+    exit /b %ERRORLEVEL%
+)
 if "%~1"=="" (
     start "" "%LOCALAPPDATA%\SpotifyWallpaperSync\SpotifyWallpaperSync.exe" --wallpaper
     exit /b 0
@@ -132,6 +138,7 @@ $ScDesk.Save()
 Write-Host ""
 Write-Host "Installed! Launching Spotify Wallpaper Sync..." -ForegroundColor Cyan
 Write-Host "  Update anytime:  spotifysync update" -ForegroundColor Gray
+Write-Host "  RGB Strip Plugin: spotifysync install-plugin rgb-strip" -ForegroundColor Gray
 Write-Host "  Diagnostics:     spotifysync --doctor" -ForegroundColor Gray
 Write-Host "  Uninstall:       spotifysync uninstall" -ForegroundColor Gray
 Write-Host ""

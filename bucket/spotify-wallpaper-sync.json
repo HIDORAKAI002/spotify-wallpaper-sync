@@ -1,10 +1,10 @@
 {
-  "version": "1.0.0",
-  "description": "60 FPS live desktop lyrics & audio-reactive wallpaper synced with Spotify, YouTube, and Chrome",
+  "version": "1.1.0",
+  "description": "60 FPS live desktop lyrics, audio-reactive wallpaper & BLE RGB strip sync locked strictly to Spotify & Spotify Web",
   "homepage": "https://github.com/HIDORAKAI002/spotify-wallpaper-sync",
   "license": "MIT",
-  "url": "https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/download/v1.0.0/SpotifyWallpaperSync.exe",
-  "hash": "0da8ba1d442783b8319d13e4c670b8a6d68ad7d69ab73e3c6ef86a85ebc087ab",
+  "url": "https://github.com/HIDORAKAI002/spotify-wallpaper-sync/releases/download/v1.1.0/SpotifyWallpaperSync.exe",
+  "hash": "c67d8c5261a1d3bb4d6327df64dd883a91ac03670016b00f41ddde2bacfbda49",
   "bin": [
     "SpotifyWallpaperSync.exe",
     [

@@ -10,6 +10,9 @@ class UpdaterUnitTests(unittest.TestCase):
     def test_normalize_version_strips_leading_v(self):
         self.assertEqual(updater.normalize_version("v1.0.2"), "1.0.2")
         self.assertEqual(updater.normalize_version("1.0.1"), "1.0.1")
+        self.assertTrue(updater.is_newer_version("1.1.0", "1.0.1"))
+        self.assertFalse(updater.is_newer_version("1.0.0", "1.1.0"))
+        self.assertFalse(updater.is_newer_version("1.1.0", "1.1.0"))
 
     def test_extract_exe_asset_prefers_matching_binary(self):
         payload = {

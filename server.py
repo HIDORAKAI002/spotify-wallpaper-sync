@@ -25,9 +25,10 @@ from wallpaper_host import (
 from tray_icon import WallpaperTray
 from updater import APP_VERSION, check_latest_release, default_update_state, launch_self_update
 try:
-    from plugins.strip_sync import StripSyncPlugin
+    from plugins import install_rgb_strip_plugin, load_strip_sync_class
 except Exception:
-    StripSyncPlugin = None
+    install_rgb_strip_plugin = None
+    load_strip_sync_class = None
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if getattr(sys, "frozen", False):
@@ -134,20 +135,22 @@ class WallpaperSyncServer:
         self._last_near_island: bool = False
         self._settings_lock = threading.Lock()
         self._shutdown_started: bool = False
-        self.strip_light = (
-            StripSyncPlugin(
-                state_provider=self._strip_state_snapshot,
-                on_change=self._on_strip_status_change,
-            )
-            if StripSyncPlugin is not None
-            else None
-        )
+        self.strip_light = None
+        if load_strip_sync_class is not None:
+            plugin_cls, src_label, ext_installed = load_strip_sync_class(DATA_DIR, BUNDLE_DIR)
+            if plugin_cls is not None:
+                self.strip_light = plugin_cls(
+                    state_provider=self._strip_state_snapshot,
+                    on_change=self._on_strip_status_change,
+                )
+                self.strip_light.plugin_source = src_label
+                self.strip_light.plugin_installed = ext_installed
         self._load_settings()
 
     def _load_settings(self):
         if SETTINGS_PATH.exists():
             try:
-                data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+                data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8-sig"))
                 self.visual_options.update(valid_visual_options(data.get("visual_options")))
                 if data.get("theme") in VALID_THEMES:
                     self.theme = data["theme"]
@@ -1035,16 +1038,38 @@ def _cli_arg_value(flag: str) -> str | None:
 if __name__ == "__main__":
     _attach_parent_console()
     if "--help" in sys.argv or "-h" in sys.argv:
-        print("Spotify Wallpaper Sync CLI")
-        print("  --wallpaper        Launch live wallpaper behind desktop icons")
-        print("  --no-window        Start background server + tray without opening a window")
-        print("  --theme <name>     monochrome | album_full | album_lyrics | album_cover")
-        print("  --effect <name>    shooting_star | constellation | beat_pulse | minimal_drift | ascii_matrix")
-        print("  --doctor           Print ASCII subsystem health table")
-        print("  --status           Print live /api/state JSON")
-        print("  --detach           Detach wallpaper and restore desktop")
-        print("  --quit             Stop running instance cleanly")
+        print(f"Spotify Wallpaper Sync v{APP_VERSION} CLI")
+        print("  --wallpaper                  Launch live wallpaper behind desktop icons")
+        print("  --no-window                  Start background server + tray without opening a window")
+        print("  --theme <name>               monochrome | album_full | album_lyrics | album_cover")
+        print("  --effect <name>              shooting_star | constellation | beat_pulse | minimal_drift | ascii_matrix")
+        print("  --install-plugin rgb-strip   Install & enable external RGB Strip Light Sync plugin")
+        print("  --doctor                     Print ASCII subsystem health table")
+        print("  --status                     Print live /api/state JSON")
+        print("  --detach                     Detach wallpaper and restore desktop")
+        print("  --quit                       Stop running instance cleanly")
+        print("  --version                    Print current app version")
         sys.exit(0)
+    if "--version" in sys.argv or "-v" in sys.argv:
+        print(APP_VERSION)
+        sys.exit(0)
+    if "--install-plugin" in sys.argv:
+        slug = (_cli_arg_value("--install-plugin") or "rgb-strip").strip().lower()
+        if slug not in {"rgb-strip", "rgb-strip-sync", "strip", "rgb"}:
+            print(f"Unknown plugin: {slug}")
+            sys.exit(1)
+        if install_rgb_strip_plugin is None:
+            print("Plugin installer module unavailable.")
+            sys.exit(1)
+        res = install_rgb_strip_plugin(DATA_DIR, BUNDLE_DIR)
+        st = get_app_state()
+        if st.strip_light is not None:
+            st.strip_light.enabled = True
+            st.strip_light.auto_connect = True
+            st.strip_light.plugin_installed = True
+            st._save_settings()
+        print(json.dumps({"ok": res["ok"], "plugin": "rgb-strip-sync", **res}, indent=2))
+        sys.exit(0 if res["ok"] else 1)
     if "--doctor" in sys.argv:
         _run_doctor()
         sys.exit(0)

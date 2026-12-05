@@ -166,3 +166,44 @@ class StripServerEndpointsTests(AioHTTPTestCase):
             await asyncio.sleep(0.05)
             self.assertEqual(self.state.strip_light.color_order, "GRB")
             self.assertTrue(self.state.strip_light.enabled)
+
+    def test_offline_plugin_install_and_external_loader(self):
+        import tempfile
+        from pathlib import Path
+        from plugins import install_rgb_strip_plugin, load_strip_sync_class
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            repo_root = Path(server.__file__).resolve().parent
+            res = install_rgb_strip_plugin(data_dir, repo_root)
+            self.assertTrue(res["ok"])
+            self.assertTrue((data_dir / "plugins" / "rgb-strip-sync" / "strip_sync.py").exists())
+            self.assertTrue((data_dir / "plugins" / "rgb-strip-sync" / "plugin.json").exists())
+            cls, src_label, ext_installed = load_strip_sync_class(data_dir, repo_root)
+            self.assertIsNotNone(cls)
+            self.assertEqual(src_label, "installed")
+            self.assertTrue(ext_installed)
+
+    def test_settings_loads_utf8_with_bom(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_settings = Path(tmp) / "settings.json"
+            payload = {"theme": "album_cover", "strip_light": {"enabled": True, "auto_connect": True}}
+            tmp_settings.write_text(json.dumps(payload), encoding="utf-8-sig")
+            orig_path = server.SETTINGS_PATH
+            orig_enabled = self.state.strip_light.enabled
+            orig_theme = self.state.theme
+            try:
+                server.SETTINGS_PATH = tmp_settings
+                self.state.strip_light.enabled = False
+                self.state.theme = "monochrome"
+                self.state._load_settings()
+                self.assertTrue(self.state.strip_light.enabled)
+                self.assertEqual(self.state.theme, "album_cover")
+            finally:
+                server.SETTINGS_PATH = orig_path
+                self.state.strip_light.enabled = orig_enabled
+                self.state.theme = orig_theme

@@ -83,6 +83,7 @@
       <button type="button" class="sd-tab" data-settings-tab="display" aria-pressed="false">Display</button>
       <button type="button" class="sd-tab" data-settings-tab="motion" aria-pressed="false">Motion</button>
       <button type="button" class="sd-tab" data-settings-tab="lyrics" aria-pressed="false">Lyrics</button>
+      <button type="button" class="sd-tab win-only" data-settings-tab="plugins" aria-pressed="false">Plugins</button>
       <button type="button" class="sd-tab" data-settings-tab="system" aria-pressed="false">System</button>
     </nav>
 
@@ -111,7 +112,6 @@
       <div class="sd-label">Visual options</div>
       <div class="sd-option" id="screenLayoutOption"><span id="label-screen_layout">Screen layout</span><button type="button" class="sd-cycle" data-visual-option="screen_layout" aria-labelledby="label-screen_layout value-screen_layout"><span id="value-screen_layout"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-edge">Edge lighting</span><button type="button" class="sd-cycle" data-visual-option="edge" aria-labelledby="label-edge value-edge"><span id="value-edge"></span><span aria-hidden="true"> ↻</span></button></div>
-      <label class="sd-toggle win-only" id="sdStripDisplayRow" style="margin: 2px 0 4px;"><input type="checkbox" id="sdStripEnable" /> Sync RGB strip light</label>
       <div class="sd-option"><span id="label-art">Album artwork</span><button type="button" class="sd-cycle" data-visual-option="art" aria-labelledby="label-art value-art"><span id="value-art"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-text_animation">Text animation</span><button type="button" class="sd-cycle" data-visual-option="text_animation" aria-labelledby="label-text_animation value-text_animation"><span id="value-text_animation"></span><span aria-hidden="true"> ↻</span></button></div>
       <div class="sd-option"><span id="label-emoji">Lyric emoji</span><button type="button" class="sd-cycle" data-visual-option="emoji" aria-labelledby="label-emoji value-emoji"><span id="value-emoji"></span><span aria-hidden="true"> ↻</span></button></div>
@@ -195,19 +195,33 @@
       </label>
     </div>
 
-    <div class="sd-section win-only" data-settings-section="system" id="sdStripSection">
-      <div class="sd-label-row">
-        <span class="sd-label">RGB Strip Light</span>
-        <span class="sd-strip-status" id="sdStripStatus"><span class="sd-strip-dot" id="sdStripDot"></span><span id="sdStripStatusText">Off</span></span>
+    <div class="sd-section win-only" data-settings-section="plugins" id="sdStripSection">
+      <div class="sd-plugin-card">
+        <div class="sd-label-row">
+          <span class="sd-label">RGB Strip Light Sync</span>
+          <span class="sd-strip-status" id="sdStripStatus"><span class="sd-strip-dot" id="sdStripDot"></span><span id="sdStripStatusText">Off</span></span>
+        </div>
+        <div class="sd-note" style="margin: 0 0 8px;">Follows Edge Lighting colors &amp; Spotify volume</div>
+        <label class="sd-toggle" style="margin-bottom: 8px;"><input type="checkbox" id="sdStripEnable" /> Enable RGB strip sync</label>
+        <div class="sd-row">
+          <button type="button" class="sd-choice" id="sdStripScanBtn">Scan BLE</button>
+          <button type="button" class="sd-choice" id="sdStripToggleBtn">Connect</button>
+        </div>
+        <div class="sd-strip-list" id="sdStripList" hidden></div>
+        <div class="sd-option" id="sdStripOrderRow" style="margin-top: 8px;">
+          <span>LED wiring</span>
+          <button type="button" class="sd-cycle" id="sdStripOrderBtn">RGB ↻</button>
+        </div>
       </div>
-      <div class="sd-row">
-        <button type="button" class="sd-choice" id="sdStripScanBtn">Scan BLE</button>
-        <button type="button" class="sd-choice" id="sdStripToggleBtn">Connect</button>
-      </div>
-      <div class="sd-strip-list" id="sdStripList" hidden></div>
-      <div class="sd-option" id="sdStripOrderRow" style="margin-top: 6px;">
-        <span>LED wiring</span>
-        <button type="button" class="sd-cycle" id="sdStripOrderBtn">RGB ↻</button>
+      <div class="sd-plugin-cli">
+        <div class="sd-label-row" style="margin-bottom: 4px;">
+          <span class="sd-label">1-Line Install (PowerShell)</span>
+          <span class="sd-plugin-src" id="sdStripSourceTag">Built-in</span>
+        </div>
+        <div class="sd-row">
+          <code class="sd-cli-code" id="sdStripCliText">irm .../install-rgb-strip.ps1 | iex</code>
+          <button type="button" class="sd-choice sd-cli-copy" id="sdStripCopyBtn">Copy</button>
+        </div>
       </div>
     </div>
 
@@ -220,7 +234,7 @@
     <div class="sd-section sd-update-section" data-settings-section="system">
       <button class="sd-choice sd-primary sd-update-btn" id="sdUpdateBtn" hidden>⬆ Update Available</button>
       <div class="sd-version-row">
-        <span id="sdVersionTag">v1.0.1</span>
+        <span id="sdVersionTag">v1.1.0</span>
         <button type="button" class="sd-link-btn" id="sdCheckUpdateBtn">Check for updates</button>
       </div>
     </div>

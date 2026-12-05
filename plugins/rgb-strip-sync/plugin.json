@@ -1,0 +1,9 @@
+{
+  "id": "rgb-strip-sync",
+  "name": "RGB Strip Light Sync",
+  "version": "1.1.0",
+  "description": "Connects Windows BLE RGB strips (MELK-OA, ELK-BLEDOM, Triones, MagicHome) to live Spotify Wallpaper Sync Edge Lighting and audio volume.",
+  "entry": "strip_sync.py",
+  "protocols": ["melk_oa", "elk_bledom", "triones", "magichome"],
+  "install_command": "irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/plugins/install-rgb-strip.ps1 | iex"
+}

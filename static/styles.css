@@ -652,10 +652,16 @@ body.android-host .control-dock { bottom: 68px; }
 }
 
 /* Compact settings categories also work through the desktop click bridge. */
-.settings-drawer { width: min(340px, calc(100vw - 54px)); padding: 16px; }
+.settings-drawer { width: min(374px, calc(100vw - 54px)); padding: 16px; }
 .sd-header { font-size: 13px; margin-bottom: 14px; }
-.sd-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 16px; padding: 4px; border-radius: 10px; background: rgba(255,255,255,.05); }
-.sd-tab { border: 0; border-radius: 7px; padding: 8px 2px; background: transparent; color: #c8c9d2; font: 600 11px var(--font-ui); cursor: pointer; transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-spring); }
+.sd-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; margin-bottom: 16px; padding: 4px; border-radius: 10px; background: rgba(255,255,255,.05); }
+body.android-host .sd-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.sd-tab { border: 0; border-radius: 7px; padding: 8px 2px; background: transparent; color: #c8c9d2; font: 600 10.5px var(--font-ui); cursor: pointer; transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-spring); white-space: nowrap; }
+.sd-plugin-card { padding: 11px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.11); background: rgba(255, 255, 255, 0.03); }
+.sd-plugin-cli { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.sd-plugin-src { font-size: 10px; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.8); }
+.sd-cli-code { flex: 1; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; color: rgba(255, 255, 255, 0.78); background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 8px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-cli-copy { flex: 0 0 auto; min-width: 56px; text-align: center !important; }
 .sd-tab.active { background: rgba(255,255,255,.18); color: #fff; }
 .sd-section { margin-bottom: 16px; }
 .sd-section[hidden] { display: none; }

@@ -331,6 +331,8 @@ class StripSyncPlugin:
         self.scanning: bool = False
         self.connecting: bool = False
         self.devices: list[dict] = []
+        self.plugin_source: str = "bundled"
+        self.plugin_installed: bool = False
 
         self._task: Optional[asyncio.Task] = None
         self._scan_task: Optional[asyncio.Task] = None
@@ -391,6 +393,8 @@ class StripSyncPlugin:
             "last_rgb": list(self.controller.last_rgb),
             "devices": list(self.devices),
             "error": self.controller.last_error,
+            "plugin_source": self.plugin_source,
+            "plugin_installed": self.plugin_installed,
         }
 
     def start(self):

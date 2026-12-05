@@ -1625,7 +1625,7 @@ function connectWS() {
       } else if (u.error) {
         showToast("Update check failed (offline/rate-limited)");
       } else {
-        showToast(`Up to date (v${u.current_version || "1.0.1"})`);
+        showToast(`Up to date (v${u.current_version || "1.1.0"})`);
       }
     } else if (msg.type === "media_control_result") {
       window.dispatchEvent(new CustomEvent("sws:media_control_result", { detail: msg }));
@@ -2335,6 +2335,9 @@ function syncStripUI(sl) {
   if ($("sdStripOrderBtn")) {
     $("sdStripOrderBtn").textContent = `${sl.color_order || "RGB"} ↻`;
   }
+  if ($("sdStripSourceTag")) {
+    $("sdStripSourceTag").textContent = sl.plugin_installed ? "Installed" : "Built-in";
+  }
   const listEl = $("sdStripList");
   if (listEl) {
     const devs = Array.isArray(sl.devices) ? sl.devices : [];
@@ -2405,6 +2408,17 @@ if ($("sdStripOrderBtn")) {
     const next = STRIP_ORDERS[(STRIP_ORDERS.indexOf(cur) + 1) % STRIP_ORDERS.length];
     sendWS({ action: "strip_set_color_order", color_order: next });
     showToast(`Strip wiring: ${next}`);
+  };
+}
+if ($("sdStripCopyBtn")) {
+  const PLUGIN_CMD = "irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/plugins/install-rgb-strip.ps1 | iex";
+  $("sdStripCopyBtn").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(PLUGIN_CMD);
+      showToast("Plugin 1-line install command copied!");
+    } catch {
+      showToast("Command: " + PLUGIN_CMD);
+    }
   };
 }
 

@@ -123,10 +123,20 @@ Switch between 5 60-FPS Canvas effects from the **Visual Effect** grid in the se
 - `SpotifyWallpaperSync.exe --no-window` — Starts the backend server & tray icon without opening a browser window.
 - `SpotifyWallpaperSync.exe --theme <monochrome|album_full|album_lyrics|album_cover>` — Launch with a specific theme.
 - `SpotifyWallpaperSync.exe --effect <shooting_star|constellation|beat_pulse|minimal_drift|ascii_matrix>` — Launch with a specific visual effect.
+- `SpotifyWallpaperSync.exe --install-plugin rgb-strip` — Install & enable the RGB Strip Light Sync plugin locally (`spotifysync install-plugin rgb-strip`).
+- `SpotifyWallpaperSync.exe --version` — Prints the installed version (`1.1.0`).
 - `SpotifyWallpaperSync.exe --status` — Prints live JSON state from the running instance.
 - `SpotifyWallpaperSync.exe --detach` — Detaches the active wallpaper without stopping the server.
 - `SpotifyWallpaperSync.exe --quit` — Cleanly shuts down the running instance and restores the desktop.
 - `SpotifyWallpaperSync.exe --doctor` — Runs an ASCII self-diagnostic check across WinRT GSMTC, Pillow, WASAPI audio, Tray, Browser, and Desktop Layer.
+
+### Plugins Side Panel & 1-Line Install
+- Open the live settings drawer (right-edge dotted arrow `⋮`) → **Plugins** tab to enable **RGB Strip Light Sync**, scan BLE controllers (`MELK-OA`, `ELK-BLEDOM`, `Triones`, `MagicHome`), toggle live Edge Lighting + Spotify volume sync, and pick RGB/GRB color order.
+- Or install from PowerShell in one command:
+  ```powershell
+  irm https://raw.githubusercontent.com/HIDORAKAI002/spotify-wallpaper-sync/main/plugins/install-rgb-strip.ps1 | iex
+  ```
+- See [plugins/README.md](plugins/README.md) for compatible hardware protocols and pairing tips.
 
 ---
 

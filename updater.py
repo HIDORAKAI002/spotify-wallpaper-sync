@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 import aiohttp
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 GITHUB_REPO = "HIDORAKAI002/spotify-wallpaper-sync"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 LATEST_RELEASE_WEB = f"https://github.com/{GITHUB_REPO}/releases/latest"
@@ -19,6 +19,15 @@ def normalize_version(tag: str) -> str:
     if raw.lower().startswith("v") and len(raw) > 1 and raw[1].isdigit():
         raw = raw[1:]
     return raw
+
+
+def _version_tuple(tag: str) -> tuple[int, ...]:
+    nums = [int(n) for n in re.findall(r"\d+", normalize_version(tag))]
+    return tuple(nums) if nums else (0,)
+
+
+def is_newer_version(latest_tag: str, current_tag: str) -> bool:
+    return _version_tuple(latest_tag) > _version_tuple(current_tag)
 
 
 def default_update_state() -> dict:
@@ -64,7 +73,7 @@ async def check_latest_release(current_version: str = APP_VERSION) -> dict:
                     tag = normalize_version(str(data.get("tag_name") or ""))
                     if tag:
                         state["latest_version"] = tag
-                        state["update_available"] = tag.lower() != state["current_version"].lower()
+                        state["update_available"] = is_newer_version(tag, state["current_version"])
                         html_url = str(data.get("html_url") or "")
                         if html_url.startswith("https://"):
                             state["release_url"] = html_url
@@ -77,7 +86,7 @@ async def check_latest_release(current_version: str = APP_VERSION) -> dict:
                 if m:
                     tag = normalize_version(m.group(1))
                     state["latest_version"] = tag
-                    state["update_available"] = tag.lower() != state["current_version"].lower()
+                    state["update_available"] = is_newer_version(tag, state["current_version"])
                     state["release_url"] = loc if loc.startswith("https://") else LATEST_RELEASE_WEB
                     return state
             state["error"] = "Unable to resolve latest release tag"
